@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="TrovJet">
+  <defs>
+    <linearGradient id="tjNavy" x1="45" y1="18" x2="88" y2="95" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1E44D8"/>
+      <stop offset="1" stop-color="#071973"/>
+    </linearGradient>
+    <linearGradient id="tjGold" x1="30" y1="50" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFD74A"/>
+      <stop offset="1" stop-color="#FF8800"/>
+    </linearGradient>
+    <linearGradient id="tjGoldShade" x1="88" y1="55" x2="102" y2="102" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFA71A"/>
+      <stop offset="1" stop-color="#F27A00"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="51" width="10" height="6" rx="3" fill="url(#tjGold)"/>
+  <rect x="33" y="51" width="21" height="6" rx="3" fill="url(#tjGold)"/>
+  <rect x="9" y="61.5" width="42" height="6" rx="3" fill="url(#tjGold)"/>
+  <rect x="20" y="72" width="10" height="6" rx="3" fill="url(#tjGold)"/>
+  <rect x="33" y="72" width="19" height="6" rx="3" fill="url(#tjGold)"/>
+  <path d="M55 34c0-10.5 7.2-17.5 17-17.5s17 7 17 17.5" stroke="url(#tjNavy)" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M46.5 34h52c2.4 0 4.1 2.3 3.4 4.6l-2.4 7.8c-.6 2-2.4 3.3-4.5 3.3H76.5l-7.2 26.8c-1.2 4.4-5.2 7.5-9.8 7.5h-4.7c-2.1 0-3.6-2-3-4l7.8-30.3H42.5c-2.4 0-4.1-2.3-3.4-4.6l2.4-7.8c.6-2 2.4-3.3 5-3.3Z" fill="url(#tjNavy)"/>
+  <path d="M90 54h7.5c2.2 0 4 1.6 4.3 3.8l4.4 31c.4 3-1.9 5.7-4.9 5.7H74.5l10-16L90 54Z" fill="url(#tjGoldShade)"/>
+  <path d="M84 54h12.2c2.2 0 3.8 2 3.3 4.1L95 77.5C91.5 92.6 78 103 62.5 103c-10.6 0-20.3-4.6-26.8-12.5-1.3-1.6-.7-4 1.2-4.8l10-4.2c1.6-.7 3.5-.1 4.6 1.3 3.4 4.1 8.4 6.5 13.9 6.5 8.2 0 15.2-5.6 17.1-13.6L84 54Z" fill="url(#tjGold)"/>
+</svg>

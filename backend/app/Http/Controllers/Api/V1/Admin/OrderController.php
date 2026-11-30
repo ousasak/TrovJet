@@ -1,0 +1,103 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1\Admin;
+
+use App\Enums\Auth\UserRole;
+use App\Enums\Order\OrderStatus;
+use App\Enums\Order\PaymentStatus;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\POS\UpdateOrderStatusRequest;
+use App\Http\Resources\Order\OrderResource;
+use App\Models\Auth\User;
+use App\Models\Order\Order;
+use App\Services\Order\OrderQueryService;
+use App\Services\Order\OrderService;
+use App\Support\ApiResponse;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class OrderController extends Controller
+{
+    public function index(Request $request, OrderQueryService $queryService): JsonResponse
+    {
+        if ($request->user()?->role !== UserRole::Admin) {
+            return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
+        $orders = $queryService->paginateForConsole($request);
+
+        return ApiResponse::success(
+            data: OrderResource::collection($orders->getCollection())->resolve($request),
+            message: 'Admin orders loaded',
+            meta: ApiResponse::paginationMeta($orders),
+        );
+    }
+
+    public function show(Request $request, Order $order): JsonResponse
+    {
+        if ($request->user()?->role !== UserRole::Admin) {
+            return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
+        $order->load(['restaurant', 'user', 'items', 'statusHistories']);
+
+        return ApiResponse::success(
+            data: (new OrderResource($order))->resolve($request),
+            message: 'Order loaded',
+        );
+    }
+
+    public function updateStatus(
+        UpdateOrderStatusRequest $request,
+        Order $order,
+        OrderService $orderService,
+    ): JsonResponse {
+        /** @var User $user */
+        $user = $request->user();
+
+        if ($user->role !== UserRole::Admin) {
+            return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
+        $updated = $orderService->updateStatus(
+            actor: $user,
+            order: $order,
+            status: OrderStatus::from($request->string('status')->toString()),
+            note: $request->input('note'),
+        );
+
+        return ApiResponse::success(
+            data: (new OrderResource($updated))->resolve($request),
+            message: 'Order status updated',
+        );
+    }
+
+    public function updatePayment(
+        Request $request,
+        Order $order,
+        OrderService $orderService,
+    ): JsonResponse {
+        /** @var User $user */
+        $user = $request->user();
+
+        if ($user->role !== UserRole::Admin) {
+            return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
+        $validated = $request->validate([
+            'payment_status' => ['required', 'string', Rule::enum(PaymentStatus::class)],
+        ]);
+
+        $updated = $orderService->updatePaymentStatus(
+            actor: $user,
+            order: $order,
+            paymentStatus: PaymentStatus::from($validated['payment_status']),
+        );
+
+        return ApiResponse::success(
+            data: (new OrderResource($updated))->resolve($request),
+            message: 'Payment status updated',
+        );
+    }
+}
