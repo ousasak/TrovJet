@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Auth\ChangePasswordRequest;
 use App\Http\Requests\Auth\UpdateProfileRequest;
 use App\Http\Resources\Auth\UserResource;
 use App\Models\Auth\User;
@@ -30,6 +31,18 @@ class ProfileController extends Controller
         return ApiResponse::success(
             data: new UserResource($updated),
             message: 'Profile updated',
+        );
+    }
+
+    public function updatePassword(ChangePasswordRequest $request, AuthService $authService): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $authService->changePassword($user, $request->string('password')->toString());
+
+        return ApiResponse::success(
+            data: null,
+            message: 'Password updated successfully',
         );
     }
 }

@@ -136,6 +136,10 @@ class CustomerStorefrontContractTest extends TestCase
                     [
                         'food_id' => 'sovann-khmer-kitchen--amok-trey',
                         'quantity' => 1,
+                        'selections' => [
+                            ['group_id' => 'portion', 'choice_id' => 'regular'],
+                            ['group_id' => 'spice', 'choice_id' => 'mild'],
+                        ],
                     ],
                 ],
             ])

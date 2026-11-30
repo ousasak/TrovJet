@@ -17,9 +17,15 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => ['required', 'string', 'email'],
+            'email' => ['required_without:identifier', 'nullable', 'string', 'max:255'],
+            'identifier' => ['required_without:email', 'nullable', 'string', 'max:255'],
             'password' => ['required', 'string'],
             'device_name' => ['nullable', 'string', 'max:100'],
         ];
+    }
+
+    public function credential(): string
+    {
+        return trim((string) ($this->input('identifier') ?? $this->input('email') ?? ''));
     }
 }

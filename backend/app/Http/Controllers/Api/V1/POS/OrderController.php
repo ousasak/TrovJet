@@ -17,6 +17,7 @@ use App\Services\Order\OrderService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class OrderController extends Controller
@@ -49,14 +50,32 @@ class OrderController extends Controller
         }
 
         $order->load(['restaurant', 'user', 'items', 'statusHistories']);
-
-        if ($user->role === UserRole::RestaurantOwner && $order->restaurant->owner_id !== $user->id) {
-            return ApiResponse::error(message: 'Forbidden', status: 403);
-        }
+        Gate::forUser($user)->authorize('view', $order);
 
         return ApiResponse::success(
             data: (new OrderResource($order))->resolve($request),
             message: 'Order loaded',
+        );
+    }
+
+    public function preview(PlaceOrderRequest $request, OrderService $orderService): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        if (! $this->canUsePos($user)) {
+            return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
+        $payload = array_merge($request->validated(), [
+            'fulfilment' => $request->input('fulfilment', 'pickup'),
+        ]);
+
+        $quote = $orderService->previewOrder($user, $payload, OrderChannel::Pos);
+
+        return ApiResponse::success(
+            data: $quote,
+            message: 'POS quote calculated',
         );
     }
 
@@ -111,14 +130,26 @@ class OrderController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        if (! $this->canUsePos($user)) {
+            return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
         $validated = $request->validate([
             'payment_status' => ['required', 'string', Rule::enum(PaymentStatus::class)],
+            'paid_amount' => ['nullable', 'numeric', 'min:0'],
+            'refunded_amount' => ['nullable', 'numeric', 'min:0.01'],
+            'payment_reference' => ['nullable', 'string', 'max:120'],
+            'note' => ['nullable', 'string', 'max:255'],
         ]);
 
         $updated = $orderService->updatePaymentStatus(
             actor: $user,
             order: $order,
             paymentStatus: PaymentStatus::from($validated['payment_status']),
+            paidAmount: isset($validated['paid_amount']) ? (float) $validated['paid_amount'] : null,
+            paymentReference: $validated['payment_reference'] ?? null,
+            note: $validated['note'] ?? null,
+            refundedAmount: isset($validated['refunded_amount']) ? (float) $validated['refunded_amount'] : null,
         );
 
         return ApiResponse::success(

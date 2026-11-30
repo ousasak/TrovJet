@@ -205,6 +205,10 @@ class SingleShopSeeder extends Seeder
                 ->where('is_primary', true)
                 ->update(['is_primary' => false]);
 
+            if ($staff->role === UserRole::RestaurantStaff && $staff->restaurant_id === null) {
+                $staff->update(['restaurant_id' => $restaurant->id]);
+            }
+
             $restaurant->categories()->syncWithoutDetaching($categoryIds);
 
             Deal::query()->firstOrCreate(

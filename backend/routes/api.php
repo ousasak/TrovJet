@@ -31,20 +31,23 @@ Route::prefix('v1')->group(function (): void {
 
     // AUTH
     Route::prefix('auth')->group(function (): void {
-        Route::post('register', RegisterController::class);
-        Route::post('login', [LoginController::class, 'store']);
+        Route::post('register', RegisterController::class)->middleware('throttle:auth-register');
+        Route::post('login', [LoginController::class, 'store'])->middleware('throttle:auth-login');
 
         Route::middleware('auth:sanctum')->group(function (): void {
             Route::post('logout', [LoginController::class, 'destroy']);
             Route::get('me', [ProfileController::class, 'show']);
             Route::patch('me', [ProfileController::class, 'update']);
+            Route::match(['put', 'patch'], 'password', [ProfileController::class, 'updatePassword'])
+                ->middleware('throttle:auth-login');
         });
     });
 
     // CATALOG
     Route::get('shop', [ShopController::class, 'show']);
     Route::get('categories', [ShopController::class, 'categories']);
-    Route::get('coupons/validate', [CatalogCouponController::class, 'validateCode']);
+    Route::get('coupons/validate', [CatalogCouponController::class, 'validateCode'])
+        ->middleware('throttle:coupon-validate');
 
     // Products & Foods (with backward-compatible aliases)
     Route::get('foods', [CatalogFoodController::class, 'index']);
@@ -63,12 +66,14 @@ Route::prefix('v1')->group(function (): void {
 
     // CUSTOMER
     Route::prefix('customer')
-        ->middleware('auth:sanctum')
+        ->middleware(['auth:sanctum', 'role:customer'])
         ->group(function (): void {
             Route::get('orders', [CustomerOrderController::class, 'index']);
-            Route::post('orders', [CustomerOrderController::class, 'store']);
+            Route::post('orders/preview', [CustomerOrderController::class, 'preview'])->middleware('throttle:order-write');
+            Route::post('orders', [CustomerOrderController::class, 'store'])->middleware('throttle:order-write');
             Route::get('orders/{order}', [CustomerOrderController::class, 'show']);
-            Route::match(['post', 'patch'], 'orders/{order}/cancel', [CustomerOrderController::class, 'cancel']);
+            Route::match(['post', 'patch'], 'orders/{order}/cancel', [CustomerOrderController::class, 'cancel'])
+                ->middleware('throttle:order-write');
 
             Route::get('addresses', [AddressController::class, 'index']);
             Route::post('addresses', [AddressController::class, 'store']);
@@ -81,7 +86,8 @@ Route::prefix('v1')->group(function (): void {
         ->middleware(['auth:sanctum', 'role:admin,restaurant_owner,restaurant_staff'])
         ->group(function (): void {
             Route::get('orders', [PosOrderController::class, 'index']);
-            Route::post('orders', [PosOrderController::class, 'store']);
+            Route::post('orders/preview', [PosOrderController::class, 'preview']);
+            Route::post('orders', [PosOrderController::class, 'store'])->middleware('throttle:order-write');
             Route::get('orders/{order}', [PosOrderController::class, 'show']);
             Route::patch('orders/{order}/status', [PosOrderController::class, 'updateStatus']);
             Route::patch('orders/{order}/payment', [PosOrderController::class, 'updatePayment']);
@@ -98,7 +104,7 @@ Route::prefix('v1')->group(function (): void {
             Route::put('shop', [ShopSettingsController::class, 'update']);
             Route::patch('shop', [ShopSettingsController::class, 'update']);
             Route::get('cities', [ShopSettingsController::class, 'cities']);
-            Route::post('uploads/image', [UploadController::class, 'store']);
+            Route::post('uploads/image', [UploadController::class, 'store'])->middleware('throttle:admin-upload');
 
             // Products (foods + /products aliases)
             Route::get('foods', [AdminFoodController::class, 'index']);

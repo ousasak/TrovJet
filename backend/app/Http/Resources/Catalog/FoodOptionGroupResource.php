@@ -20,6 +20,7 @@ class FoodOptionGroupResource extends JsonResource
         return [
             'id' => $this->key,
             'name' => $this->name,
+            'required' => (bool) $this->required,
             'choices' => $this->choices->map(
                 static fn (FoodOptionChoice $choice): array => [
                     'id' => $choice->key,

@@ -19,6 +19,8 @@ class RestaurantController extends Controller
             page: $request->page(),
             perPage: $request->perPage(),
             kind: $request->restaurantKind(),
+            search: $request->filled('q') ? $request->string('q')->toString() : null,
+            tag: $request->filled('tag') ? $request->string('tag')->toString() : null,
         );
 
         return ApiResponse::success(

@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
-import { cities } from "@/lib/data";
+import { useStorefrontBootstrap } from "@/components/providers";
 import { useT } from "@/lib/i18n";
 
 export function SiteFooter() {
   const t = useT();
+  const { bootstrap } = useStorefrontBootstrap();
+  const cities = bootstrap?.cities ?? [];
   const links = [
     { href: "/info/about", label: t("about") },
     { href: "/info/help", label: t("help") },
@@ -31,13 +33,17 @@ export function SiteFooter() {
               <h2 className="font-display text-sm font-bold uppercase tracking-wider text-primary">
                 {t("availableCities")}
               </h2>
-              <ul className="mt-4 grid grid-cols-2 gap-2 text-sm text-primary/90">
-                {cities.map((city) => (
-                  <li key={city}>{city}</li>
-                ))}
-              </ul>
+              {cities.length > 0 ? (
+                <ul className="mt-4 grid grid-cols-2 gap-2 text-sm text-primary/90">
+                  {cities.map((city) => (
+                    <li key={city}>{city}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-4 text-sm text-primary/75">{t("loadingData")}</p>
+              )}
             </div>
-            <nav aria-label="Footer">
+            <nav aria-label={t("about")}>
               <h2 className="font-display text-sm font-bold uppercase tracking-wider text-primary">TrovJet</h2>
               <ul className="mt-4 grid grid-cols-2 gap-2 text-sm">
                 {links.map((link) => (
@@ -52,8 +58,8 @@ export function SiteFooter() {
           </div>
         </div>
         <div className="mt-10 flex flex-col gap-2 border-t border-primary/20 pt-6 text-xs text-primary/70 sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} TrovJet. All rights reserved.</p>
-          <p>Made for Cambodia · English & ខ្មែរ · USD & KHR</p>
+          <p>{t("footerCopyright", { year: new Date().getFullYear() })}</p>
+          <p>{t("footerMadeFor")}</p>
         </div>
       </div>
     </footer>

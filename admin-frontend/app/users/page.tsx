@@ -18,7 +18,7 @@ import { useAuthSession } from "@/lib/auth";
 import { useLanguage, type TranslationKey } from "@/lib/i18n";
 import { userRoleLabelKey } from "@/lib/labels";
 import { cn, formatDateTime, formatUsd } from "@/lib/utils";
-import type { AuthUser, UserRole } from "@/types";
+import type { AdminShop, AuthUser, UserRole } from "@/types";
 
 const ROLE_TABS: Array<{ value: "" | UserRole; labelKey: TranslationKey }> = [
   { value: "", labelKey: "common.all" },
@@ -46,6 +46,15 @@ export default function UsersPage() {
   const [role, setRole] = useState<UserRole>("restaurant_staff");
   const [password, setPassword] = useState("");
 
+  const shopQuery = useQuery({
+    queryKey: ["primary-shop"],
+    queryFn: async () => {
+      const res = await api.get<AdminShop>("/shop");
+      return res.data;
+    },
+    enabled: Boolean(session.token),
+  });
+
   const usersQuery = useQuery({
     queryKey: ["admin-users", { role: roleFilter, q: searchQuery, page }],
     queryFn: async () => {
@@ -61,11 +70,17 @@ export default function UsersPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      const staffRestaurantId =
+        role === "restaurant_staff"
+          ? (editing?.restaurantId ?? shopQuery.data?.id ?? null)
+          : null;
+
       if (editing) {
         return api.patch<AuthUser>(`/admin/users/${editing.id}`, {
           name: name.trim(),
           phone: phone.trim() || null,
           role,
+          restaurant_id: staffRestaurantId,
           password: password || undefined,
         });
       }
@@ -74,6 +89,7 @@ export default function UsersPage() {
         email: email.trim(),
         phone: phone.trim() || null,
         role,
+        restaurant_id: staffRestaurantId,
         password,
       });
     },

@@ -2,16 +2,20 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
   CheckCircle2,
+  Clock,
   Minus,
   Plus,
   Printer,
   Search,
   ShoppingBag,
+  Tag,
   Trash2,
+  X,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -19,9 +23,16 @@ import { EmptyState, ErrorState, LoadingSkeleton, StatusBadge } from "@/componen
 import { API_BASE_URL, api } from "@/lib/api";
 import { useAuthSession } from "@/lib/auth";
 import { useLanguage } from "@/lib/i18n";
-import { orderStatusLabelKey, paymentMethodLabelKey } from "@/lib/labels";
+import { orderStatusLabelKey, paymentMethodLabelKey, paymentStatusLabelKey } from "@/lib/labels";
 import { cn, formatDateTime, formatKhr, formatUsd, resolveMediaUrl } from "@/lib/utils";
-import type { AdminFood, AdminOrder, AdminShop, PaymentMethod } from "@/types";
+import type {
+  AdminFood,
+  AdminOrder,
+  AdminShop,
+  CouponValidationResult,
+  PaymentMethod,
+  PosQuote,
+} from "@/types";
 
 type CartLine = {
   key: string;
@@ -43,19 +54,29 @@ export default function PosPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [fulfilment, setFulfilment] = useState<"pickup" | "delivery">("pickup");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [couponCode, setCouponCode] = useState("");
+  const [deliveryStreet, setDeliveryStreet] = useState("");
+  const [deliveryDistrict, setDeliveryDistrict] = useState("Phnom Penh");
+
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const [couponFeedback, setCouponFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+
   const [notes, setNotes] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [cashReceived, setCashReceived] = useState("");
   const [completeNow, setCompleteNow] = useState(true);
+  const [submitGuardError, setSubmitGuardError] = useState<string | null>(null);
 
   const [customizingFood, setCustomizingFood] = useState<AdminFood | null>(null);
   const [draftSelections, setDraftSelections] = useState<Record<string, string>>({});
   const [draftAddons, setDraftAddons] = useState<string[]>([]);
   const [draftNote, setDraftNote] = useState("");
   const [receiptOrder, setReceiptOrder] = useState<AdminOrder | null>(null);
+
+  const isDigitalMethod = paymentMethod !== "cash";
 
   const shopQuery = useQuery({
     queryKey: ["public-shop-menu"],
@@ -75,31 +96,124 @@ export default function PosPage() {
     enabled,
   });
 
+  const cartPayloadItems = useMemo(
+    () =>
+      cart.map((line) => ({
+        food_id: line.food.id,
+        quantity: line.quantity,
+        selections: line.selections.map((s) => ({
+          group_id: s.group_id,
+          choice_id: s.choice_id,
+        })),
+        addon_ids: line.addon_ids,
+        note: line.note || undefined,
+      })),
+    [cart]
+  );
+
+  const deliveryAddressPayload = useMemo(
+    () =>
+      fulfilment === "delivery"
+        ? {
+            recipientName: customerName.trim() || t("pos.walkInDefault"),
+            phone: customerPhone.trim() || undefined,
+            city: "Phnom Penh",
+            district: deliveryDistrict.trim() || "Phnom Penh",
+            street: deliveryStreet.trim() || "Counter Delivery",
+          }
+        : undefined,
+    [fulfilment, customerName, customerPhone, deliveryDistrict, deliveryStreet, t]
+  );
+
+  const quoteQuery = useQuery({
+    queryKey: [
+      "pos-quote",
+      {
+        items: cartPayloadItems,
+        fulfilment,
+        paymentMethod,
+        couponCode: appliedCoupon,
+        address: deliveryAddressPayload,
+      },
+    ],
+    queryFn: async () => {
+      try {
+        const res = await api.post<PosQuote>("/pos/orders/preview", {
+          fulfilment,
+          payment_method: paymentMethod,
+          coupon_code: appliedCoupon || undefined,
+          address: deliveryAddressPayload,
+          items: cartPayloadItems,
+        });
+        return res.data;
+      } catch (err) {
+        if (appliedCoupon) {
+          const message = err instanceof Error ? err.message : t("common.errorTitle");
+          setAppliedCoupon(null);
+          setCouponFeedback({ kind: "error", message });
+          const fallback = await api.post<PosQuote>("/pos/orders/preview", {
+            fulfilment,
+            payment_method: paymentMethod,
+            address: deliveryAddressPayload,
+            items: cartPayloadItems,
+          });
+          return fallback.data;
+        }
+        throw err;
+      }
+    },
+    enabled: enabled && cart.length > 0,
+    retry: 0,
+  });
+
+  const applyCouponMutation = useMutation({
+    mutationFn: async (codeToValidate: string) => {
+      const subtotalValue =
+        Math.round(cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0) * 100) / 100;
+      const params = new URLSearchParams({
+        code: codeToValidate,
+        subtotal: String(subtotalValue),
+        channel: "pos",
+        fulfilment,
+      });
+      return api.get<CouponValidationResult>(`/coupons/validate?${params.toString()}`);
+    },
+    onSuccess: (res) => {
+      setAppliedCoupon(res.data.code);
+      setCouponInput(res.data.code);
+      setCouponFeedback({
+        kind: "success",
+        message: `${t("pos.couponApplied")}: ${res.data.code} (−${formatUsd(res.data.estimatedDiscount)})`,
+      });
+      setSubmitGuardError(null);
+    },
+    onError: (err) => {
+      setAppliedCoupon(null);
+      setCouponFeedback({
+        kind: "error",
+        message: err instanceof Error ? err.message : t("common.errorTitle"),
+      });
+    },
+  });
+
   const createSaleMutation = useMutation({
     mutationFn: async () => {
       const idempotencyKey = `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const isCash = paymentMethod === "cash";
+      const parsedPaid = isCash && cashReceived.trim() !== "" ? Number(cashReceived) : undefined;
+
       return api.post<AdminOrder>("/pos/orders", {
         idempotency_key: idempotencyKey,
-        fulfilment: "pickup",
+        fulfilment,
         payment_method: paymentMethod,
         customer_name: customerName.trim() || undefined,
         customer_phone: customerPhone.trim() || undefined,
-        coupon_code: couponCode.trim() || undefined,
+        coupon_code: appliedCoupon || undefined,
         special_instructions: notes.trim() || undefined,
-        paid_amount:
-          paymentMethod === "cash" && cashReceived ? Number(cashReceived) : undefined,
-        mark_paid: true,
-        complete_immediately: completeNow,
-        items: cart.map((line) => ({
-          food_id: line.food.id,
-          quantity: line.quantity,
-          selections: line.selections.map((s) => ({
-            group_id: s.group_id,
-            choice_id: s.choice_id,
-          })),
-          addon_ids: line.addon_ids,
-          note: line.note || undefined,
-        })),
+        address: deliveryAddressPayload,
+        paid_amount: parsedPaid,
+        complete_immediately: isCash ? completeNow && parsedPaid !== undefined : false,
+        items: cartPayloadItems,
       });
     },
     onSuccess: async (res) => {
@@ -107,9 +221,13 @@ export default function PosPage() {
       setCart([]);
       setCustomerName("");
       setCustomerPhone("");
-      setCouponCode("");
+      setDeliveryStreet("");
+      setCouponInput("");
+      setAppliedCoupon(null);
+      setCouponFeedback(null);
       setNotes("");
       setCashReceived("");
+      setSubmitGuardError(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["pos-recent-orders"] }),
         queryClient.invalidateQueries({ queryKey: ["admin-orders"] }),
@@ -124,7 +242,7 @@ export default function PosPage() {
   const paymentMethods = shop?.paymentMethods?.length
     ? shop.paymentMethods
     : (["cash"] as PaymentMethod[]);
-  const khrRate = shop?.exchangeRate ?? 4100;
+  const khrRate = quoteQuery.data?.exchangeRate ?? shop?.exchangeRate ?? 4100;
 
   const filteredFoods = foods.filter((f) => {
     if (!f.available) return false;
@@ -200,9 +318,12 @@ export default function PosPage() {
   function confirmCustomization() {
     if (!customizingFood) return;
     const selections: CartLine["selections"] = [];
-    customizingFood.optionGroups.forEach((group) => {
+    for (const group of customizingFood.optionGroups) {
       const choiceId = draftSelections[group.id];
       const choice = group.choices.find((c) => c.id === choiceId);
+      if (group.required !== false && !choice) {
+        return;
+      }
       if (choice) {
         selections.push({
           group_id: group.id,
@@ -212,7 +333,7 @@ export default function PosPage() {
           priceDelta: choice.priceDelta,
         });
       }
-    });
+    }
     appendToCart(customizingFood, selections, draftAddons, draftNote);
     setCustomizingFood(null);
   }
@@ -227,18 +348,60 @@ export default function PosPage() {
     );
   }
 
-  const subtotal = Math.round(
-    cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0) * 100
-  ) / 100;
-  const pickupDiscount = shop?.pickupDiscountPercent
-    ? Math.round(subtotal * (shop.pickupDiscountPercent / 100) * 100) / 100
-    : 0;
-  const estimatedTotal = Math.max(Math.round((subtotal - pickupDiscount) * 100) / 100, 0);
+  function removeCoupon() {
+    setAppliedCoupon(null);
+    setCouponInput("");
+    setCouponFeedback(null);
+    setSubmitGuardError(null);
+  }
+
+  function handleApplyCoupon() {
+    const trimmed = couponInput.trim().toUpperCase();
+    if (!trimmed) {
+      removeCoupon();
+      return;
+    }
+    applyCouponMutation.mutate(trimmed);
+  }
+
+  const localSubtotal =
+    Math.round(cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0) * 100) / 100;
+  const quoteSummary = quoteQuery.data?.summary;
+  const displaySubtotal = quoteSummary?.subtotal ?? localSubtotal;
+  const displayDiscount = quoteSummary?.discount ?? 0;
+  const displayDeliveryFee = quoteSummary?.deliveryFee ?? 0;
+  const displayServiceFee = quoteSummary?.serviceFee ?? 0;
+  const estimatedTotal = quoteSummary?.total ?? localSubtotal;
+
   const parsedCash = Number(cashReceived || 0);
   const changeDue =
-    paymentMethod === "cash" && cashReceived && parsedCash >= estimatedTotal
+    paymentMethod === "cash" && cashReceived.trim() !== "" && parsedCash >= estimatedTotal
       ? Math.round((parsedCash - estimatedTotal) * 100) / 100
       : 0;
+
+  function handleSubmitOrder() {
+    setSubmitGuardError(null);
+
+    if (couponInput.trim() !== "" && couponInput.trim().toUpperCase() !== (appliedCoupon ?? "")) {
+      setSubmitGuardError(t("pos.couponUnappliedWarning"));
+      return;
+    }
+
+    if (paymentMethod === "cash" && completeNow) {
+      if (cashReceived.trim() === "" || Number.isNaN(parsedCash) || parsedCash < estimatedTotal) {
+        setSubmitGuardError(t("pos.cashRequiredForComplete"));
+        return;
+      }
+    }
+
+    createSaleMutation.mutate();
+  }
+
+  const missingRequiredDraft = customizingFood
+    ? customizingFood.optionGroups.some(
+        (g) => g.required !== false && !g.choices.some((c) => c.id === draftSelections[g.id])
+      )
+    : false;
 
   return (
     <AdminShell title={t("pos.title")} subtitle={t("pos.subtitle")}>
@@ -255,7 +418,7 @@ export default function PosPage() {
         />
       ) : (
         <div className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+          <div className="grid gap-6 lg:grid-cols-[1fr_400px]">
             {/* Product Grid */}
             <div className="space-y-4">
               <div className="flex flex-col gap-3 rounded-[var(--radius)] border border-border bg-card p-4">
@@ -357,7 +520,7 @@ export default function PosPage() {
             </div>
 
             {/* POS Cart */}
-            <aside className="flex flex-col rounded-[var(--radius)] border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-7rem)]">
+            <aside className="flex flex-col rounded-[var(--radius)] border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)]">
               <div className="flex items-center justify-between border-b border-border pb-3">
                 <div className="flex items-center gap-2">
                   <ShoppingBag className="h-4 w-4 text-primary" aria-hidden />
@@ -368,8 +531,12 @@ export default function PosPage() {
                 {cart.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setCart([])}
+                    onClick={() => {
+                      setCart([]);
+                      removeCoupon();
+                    }}
                     className="cursor-pointer text-xs font-semibold text-error hover:underline"
+                    aria-label={t("common.delete")}
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden />
                   </button>
@@ -378,7 +545,7 @@ export default function PosPage() {
 
               <div className="my-3 flex-1 space-y-2.5 overflow-y-auto">
                 {cart.length === 0 ? (
-                  <p className="py-10 text-center text-xs text-muted">
+                  <p className="py-8 text-center text-xs text-muted">
                     {t("pos.cartEmpty")}
                   </p>
                 ) : (
@@ -390,12 +557,15 @@ export default function PosPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="font-bold text-foreground">{line.food.name}</p>
-                          {(line.selections.length > 0 || line.addonNames.length > 0) && (
+                          {(line.selections.length > 0 || line.addonNames.length > 0 || line.note) && (
                             <p className="mt-0.5 text-[11px] text-muted">
                               {[
                                 ...line.selections.map((s) => s.choiceName),
                                 ...line.addonNames.map((n) => `+ ${n}`),
-                              ].join(" · ")}
+                                line.note,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
                             </p>
                           )}
                         </div>
@@ -426,6 +596,35 @@ export default function PosPage() {
               </div>
 
               <div className="space-y-3 border-t border-border pt-3 text-xs">
+                {/* Explicit Fulfilment Mode */}
+                <div>
+                  <span className="mb-1.5 block font-semibold text-muted">
+                    {t("pos.fulfilmentLabel")}
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: "pickup", label: t("pos.counterPickup") },
+                        { id: "delivery", label: t("pos.deliveryOption") },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFulfilment(opt.id)}
+                        className={cn(
+                          "cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                          fulfilment === opt.id
+                            ? "border-primary bg-primary text-white"
+                            : "border-border bg-background text-muted hover:text-foreground"
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     placeholder={t("pos.customerName")}
@@ -441,20 +640,83 @@ export default function PosPage() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    placeholder={t("pos.couponPlaceholder")}
-                    value={couponCode}
-                    onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                    className="h-9 rounded-lg border border-border bg-background px-2.5 font-mono uppercase outline-none focus:border-primary"
-                  />
-                  <input
-                    placeholder={t("pos.notesPlaceholder")}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="h-9 rounded-lg border border-border bg-background px-2.5 outline-none focus:border-primary"
-                  />
+                {fulfilment === "delivery" && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      placeholder={t("pos.deliveryStreet")}
+                      value={deliveryStreet}
+                      onChange={(e) => setDeliveryStreet(e.target.value)}
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 outline-none focus:border-primary"
+                    />
+                    <input
+                      placeholder={t("pos.deliveryDistrict")}
+                      value={deliveryDistrict}
+                      onChange={(e) => setDeliveryDistrict(e.target.value)}
+                      className="h-9 rounded-lg border border-border bg-background px-2.5 outline-none focus:border-primary"
+                    />
+                  </div>
+                )}
+
+                {/* Real Coupon Validation */}
+                <div className="space-y-1.5">
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <Tag
+                        className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted"
+                        aria-hidden
+                      />
+                      <input
+                        placeholder={t("pos.couponPlaceholder")}
+                        value={couponInput}
+                        onChange={(e) => {
+                          setCouponInput(e.target.value.toUpperCase());
+                          setSubmitGuardError(null);
+                        }}
+                        className="h-9 w-full rounded-lg border border-border bg-background pl-8 pr-2.5 font-mono uppercase outline-none focus:border-primary"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={cart.length === 0 || !couponInput.trim() || applyCouponMutation.isPending}
+                      onClick={handleApplyCoupon}
+                      className="h-9"
+                    >
+                      {t("pos.applyCoupon")}
+                    </Button>
+                    {appliedCoupon && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={removeCoupon}
+                        aria-label={t("pos.removeCoupon")}
+                        className="h-9 px-2 text-error"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden />
+                      </Button>
+                    )}
+                  </div>
+                  {couponFeedback && (
+                    <p
+                      role="status"
+                      className={cn(
+                        "text-[11px] font-medium",
+                        couponFeedback.kind === "success" ? "text-success" : "text-error"
+                      )}
+                    >
+                      {couponFeedback.message}
+                    </p>
+                  )}
                 </div>
+
+                <input
+                  placeholder={t("pos.notesPlaceholder")}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-2.5 outline-none focus:border-primary"
+                />
 
                 <div>
                   <span className="mb-1.5 block font-semibold text-muted">
@@ -465,7 +727,13 @@ export default function PosPage() {
                       <button
                         key={method}
                         type="button"
-                        onClick={() => setPaymentMethod(method)}
+                        onClick={() => {
+                          setPaymentMethod(method);
+                          setSubmitGuardError(null);
+                          if (method !== "cash") {
+                            setCompleteNow(false);
+                          }
+                        }}
                         className={cn(
                           "cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors",
                           paymentMethod === method
@@ -479,71 +747,119 @@ export default function PosPage() {
                   </div>
                 </div>
 
-                {paymentMethod === "cash" && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block">
-                      <span className="mb-1 block font-semibold text-muted">
-                        {t("pos.cashReceived")}
-                      </span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={cashReceived}
-                        onChange={(e) => setCashReceived(e.target.value)}
-                        className="h-9 w-full rounded-lg border border-border bg-background px-2.5 outline-none focus:border-primary"
-                      />
-                    </label>
-                    <div className="rounded-lg border border-border bg-background px-2.5 py-1.5">
-                      <span className="block text-[11px] text-muted">{t("pos.changeDue")}</span>
-                      <span className="text-sm font-bold text-success">
-                        {formatUsd(changeDue)}
-                      </span>
-                    </div>
+                {isDigitalMethod ? (
+                  <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-[11px] font-medium text-warning">
+                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>{t("pos.digitalPendingNotice")}</span>
                   </div>
-                )}
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <div className="mb-1 flex items-center justify-between">
+                          <span className="font-semibold text-muted">
+                            {t("pos.cashReceived")}
+                          </span>
+                          {cart.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCashReceived(estimatedTotal.toFixed(2));
+                                setSubmitGuardError(null);
+                              }}
+                              className="cursor-pointer font-semibold text-primary hover:underline"
+                            >
+                              {t("pos.exactCash")}
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={cashReceived}
+                          onChange={(e) => {
+                            setCashReceived(e.target.value);
+                            setSubmitGuardError(null);
+                          }}
+                          className="h-9 w-full rounded-lg border border-border bg-background px-2.5 outline-none focus:border-primary"
+                        />
+                      </label>
+                      <div className="rounded-lg border border-border bg-background px-2.5 py-1.5">
+                        <span className="block text-[11px] text-muted">{t("pos.changeDue")}</span>
+                        <span className="text-sm font-bold text-success">
+                          {formatUsd(changeDue)}
+                        </span>
+                      </div>
+                    </div>
 
-                <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={completeNow}
-                    onChange={(e) => setCompleteNow(e.target.checked)}
-                    className="h-4 w-4 accent-[var(--primary)]"
-                  />
-                  <span>{t("pos.completeNow")}</span>
-                </label>
+                    <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={completeNow}
+                        onChange={(e) => {
+                          setCompleteNow(e.target.checked);
+                          setSubmitGuardError(null);
+                        }}
+                        className="h-4 w-4 accent-[var(--primary)]"
+                      />
+                      <span>{t("pos.completeNow")}</span>
+                    </label>
+                  </>
+                )}
 
                 <div className="space-y-1 rounded-xl bg-background p-3">
                   <div className="flex justify-between text-muted">
                     <span>{t("orders.subtotal")}</span>
-                    <span>{formatUsd(subtotal)}</span>
+                    <span>{formatUsd(displaySubtotal)}</span>
                   </div>
-                  {pickupDiscount > 0 && (
+                  {displayDiscount > 0 && (
                     <div className="flex justify-between text-success">
-                      <span>{t("orders.discount")}</span>
-                      <span>−{formatUsd(pickupDiscount)}</span>
+                      <span>
+                        {t("orders.discount")}
+                        {appliedCoupon ? ` (${appliedCoupon})` : ""}
+                      </span>
+                      <span>−{formatUsd(displayDiscount)}</span>
+                    </div>
+                  )}
+                  {displayDeliveryFee > 0 && (
+                    <div className="flex justify-between text-muted">
+                      <span>{t("orders.deliveryFee")}</span>
+                      <span>{formatUsd(displayDeliveryFee)}</span>
+                    </div>
+                  )}
+                  {displayServiceFee > 0 && (
+                    <div className="flex justify-between text-muted">
+                      <span>{t("orders.serviceFee")}</span>
+                      <span>{formatUsd(displayServiceFee)}</span>
                     </div>
                   )}
                   <div className="flex justify-between border-t border-border pt-1.5 text-sm font-bold text-foreground">
                     <span>{t("orders.colTotal")}</span>
                     <span>
-                      {formatUsd(estimatedTotal)} ({formatKhr(estimatedTotal, khrRate)})
+                      {quoteQuery.isFetching
+                        ? t("pos.syncingQuote")
+                        : `${formatUsd(estimatedTotal)} (${formatKhr(estimatedTotal, khrRate)})`}
                     </span>
                   </div>
                 </div>
 
-                {createSaleMutation.isError && (
-                  <p role="alert" className="text-xs font-medium text-error">
-                    {createSaleMutation.error instanceof Error
-                      ? createSaleMutation.error.message
-                      : t("common.errorTitle")}
+                {(submitGuardError || createSaleMutation.isError) && (
+                  <p role="alert" className="flex items-start gap-1.5 text-xs font-medium text-error">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>
+                      {submitGuardError ??
+                        (createSaleMutation.error instanceof Error
+                          ? createSaleMutation.error.message
+                          : t("common.errorTitle"))}
+                    </span>
                   </p>
                 )}
 
                 <Button
                   type="button"
-                  disabled={cart.length === 0 || createSaleMutation.isPending}
-                  onClick={() => createSaleMutation.mutate()}
+                  disabled={cart.length === 0 || createSaleMutation.isPending || quoteQuery.isFetching}
+                  onClick={handleSubmitOrder}
                   className="h-11 w-full"
                 >
                   {createSaleMutation.isPending ? t("common.saving") : t("pos.submitSale")}
@@ -569,11 +885,15 @@ export default function PosPage() {
                   className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background/60 p-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bold text-foreground">{order.number}</span>
                       <StatusBadge
                         value={order.status}
                         label={t(orderStatusLabelKey(order.status))}
+                      />
+                      <StatusBadge
+                        value={order.paymentStatus}
+                        label={t(paymentStatusLabelKey(order.paymentStatus))}
                       />
                     </div>
                     <p className="mt-1 truncate text-muted">
@@ -610,7 +930,14 @@ export default function PosPage() {
           <div className="space-y-4">
             {customizingFood.optionGroups.map((group) => (
               <div key={group.id} className="space-y-2">
-                <p className="text-xs font-bold uppercase text-muted">{group.name}</p>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold uppercase text-muted">{group.name}</p>
+                  {group.required !== false && (
+                    <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-semibold text-primary">
+                      {t("pos.requiredOption")}
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-2">
                   {group.choices.map((choice) => {
                     const selected = draftSelections[group.id] === choice.id;
@@ -685,7 +1012,9 @@ export default function PosPage() {
               <Button variant="outline" onClick={() => setCustomizingFood(null)}>
                 {t("common.cancel")}
               </Button>
-              <Button onClick={confirmCustomization}>{t("pos.addToCart")}</Button>
+              <Button disabled={missingRequiredDraft} onClick={confirmCustomization}>
+                {t("pos.addToCart")}
+              </Button>
             </div>
           </div>
         )}
@@ -700,11 +1029,23 @@ export default function PosPage() {
       >
         {receiptOrder && (
           <div className="space-y-4 font-mono text-xs">
-            <div className="flex flex-col items-center gap-1 border-b border-dashed border-border pb-3 text-center">
-              <CheckCircle2 className="h-7 w-7 text-success" aria-hidden />
+            <div className="flex flex-col items-center gap-1.5 border-b border-dashed border-border pb-3 text-center">
+              {receiptOrder.paymentStatus === "PAID" ? (
+                <CheckCircle2 className="h-7 w-7 text-success" aria-hidden />
+              ) : (
+                <Clock className="h-7 w-7 text-warning" aria-hidden />
+              )}
               <p className="text-base font-bold">{receiptOrder.restaurantName}</p>
               <p className="text-muted">{receiptOrder.number}</p>
               <p className="text-muted">{formatDateTime(receiptOrder.createdAt, locale)}</p>
+              <StatusBadge
+                value={receiptOrder.paymentStatus}
+                label={
+                  receiptOrder.paymentStatus === "PAID"
+                    ? `${t(paymentMethodLabelKey(receiptOrder.paymentMethod))} · ${t(paymentStatusLabelKey(receiptOrder.paymentStatus))}`
+                    : `${t(paymentMethodLabelKey(receiptOrder.paymentMethod))} · ${t("orders.awaitingVerification")}`
+                }
+              />
             </div>
 
             <div className="space-y-1.5 border-b border-dashed border-border pb-3">
@@ -725,8 +1066,23 @@ export default function PosPage() {
               </div>
               {receiptOrder.summary.discount > 0 && (
                 <div className="flex justify-between">
-                  <span>{t("orders.discount")}</span>
+                  <span>
+                    {t("orders.discount")}
+                    {receiptOrder.couponCode ? ` (${receiptOrder.couponCode})` : ""}
+                  </span>
                   <span>−{formatUsd(receiptOrder.summary.discount)}</span>
+                </div>
+              )}
+              {receiptOrder.summary.deliveryFee > 0 && (
+                <div className="flex justify-between">
+                  <span>{t("orders.deliveryFee")}</span>
+                  <span>{formatUsd(receiptOrder.summary.deliveryFee)}</span>
+                </div>
+              )}
+              {receiptOrder.summary.serviceFee > 0 && (
+                <div className="flex justify-between">
+                  <span>{t("orders.serviceFee")}</span>
+                  <span>{formatUsd(receiptOrder.summary.serviceFee)}</span>
                 </div>
               )}
               <div className="flex justify-between border-t border-border pt-1.5 text-sm font-bold">
@@ -739,7 +1095,7 @@ export default function PosPage() {
                   <span>{formatUsd(receiptOrder.paidAmount)}</span>
                 </div>
               )}
-              {receiptOrder.changeAmount !== null && (
+              {receiptOrder.changeAmount !== null && receiptOrder.changeAmount > 0 && (
                 <div className="flex justify-between text-muted">
                   <span>{t("orders.changeAmount")}</span>
                   <span>{formatUsd(receiptOrder.changeAmount)}</span>

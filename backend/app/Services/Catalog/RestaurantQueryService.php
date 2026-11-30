@@ -5,6 +5,8 @@ namespace App\Services\Catalog;
 use App\Enums\Catalog\RestaurantKind;
 use App\Models\Catalog\Restaurant;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 class RestaurantQueryService
 {
@@ -12,6 +14,8 @@ class RestaurantQueryService
         int $page = 1,
         int $perPage = 24,
         ?RestaurantKind $kind = null,
+        ?string $search = null,
+        ?string $tag = null,
     ): LengthAwarePaginator {
         $query = Restaurant::query()
             ->approved()
@@ -30,6 +34,23 @@ class RestaurantQueryService
 
         if ($kind !== null) {
             $query->where('kind', $kind->value);
+        }
+
+        if (filled($tag)) {
+            $tagSlug = trim((string) $tag);
+            $query->whereHas('categories', fn (Builder $builder): Builder => $builder->where('slug', $tagSlug));
+        }
+
+        if (filled($search)) {
+            $escaped = addcslashes(trim((string) $search), '%_\\');
+            $pattern = '%'.$escaped.'%';
+            $operator = DB::getDriverName() === 'pgsql' ? 'ILIKE' : 'LIKE';
+
+            $query->where(function (Builder $builder) use ($operator, $pattern): void {
+                $builder
+                    ->where('name', $operator, $pattern)
+                    ->orWhere('description', $operator, $pattern);
+            });
         }
 
         return $query->paginate(perPage: $perPage, page: $page);

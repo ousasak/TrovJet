@@ -1,3 +1,5 @@
+import { resolveBackendMediaUrl } from "@/lib/env";
+
 /** Map dish text to a white-background product photo under /foods/white-bg or /icons. */
 
 const RULES: { match: RegExp; image: string }[] = [
@@ -22,7 +24,7 @@ const RULES: { match: RegExp; image: string }[] = [
   { match: /fries|fast food/i, image: "/foods/white-bg/food-fries.png" },
 ];
 
-const CATEGORY_FALLBACK: Record<string, string> = {
+const CATEGORY_ICONS: Record<string, string> = {
   khmer: "/icons/cuisines/khmer.png",
   chinese: "/icons/cuisines/chinese.png",
   thai: "/icons/cuisines/thai.png",
@@ -39,16 +41,43 @@ const CATEGORY_FALLBACK: Record<string, string> = {
   breakfast: "/icons/cuisines/breakfast.png",
   healthy: "/icons/cuisines/healthy.png",
   vegetarian: "/icons/cuisines/vegetarian.png",
+  mart: "/icons/shops/shop-mart.png",
+  supermarkets: "/icons/shops/shop-mart.png",
+  groceries: "/icons/shops/shop-fresh.png",
+  bakery: "/icons/shops/shop-bakery.png",
+  flowers: "/icons/shops/shop-flowers.png",
+  pets: "/icons/shops/shop-pet.png",
+  pharmacy: "/icons/shops/shop-care.png",
 };
 
+const DEAL_ICONS: Record<string, string> = {
+  "deal-mekong": "/icons/deals/deal-mekong.png",
+  "deal-burger": "/icons/deals/deal-burger.png",
+  "deal-boba": "/icons/deals/deal-boba.png",
+  "deal-seoul": "/icons/deals/deal-seoul.png",
+  "deal-pizza": "/icons/deals/deal-pizza.png",
+  "deal-sovann-opening": "/icons/deals/deal-mekong.png",
+};
+
+export function resolveCategoryIcon(slug: string, explicitUrl?: string | null): string | undefined {
+  if (explicitUrl) return resolveBackendMediaUrl(explicitUrl) ?? explicitUrl;
+  return CATEGORY_ICONS[slug];
+}
+
+export function resolveDealIcon(id: string, explicitUrl?: string | null): string | undefined {
+  if (explicitUrl) return resolveBackendMediaUrl(explicitUrl) ?? explicitUrl;
+  return DEAL_ICONS[id];
+}
+
 export function resolveFoodImage(input: { name?: string; category?: string; description?: string; imageUrl?: string | null }) {
-  if (input.imageUrl) return input.imageUrl;
+  const remoteUrl = resolveBackendMediaUrl(input.imageUrl);
+  if (remoteUrl) return remoteUrl;
   const text = `${input.name ?? ""} ${input.category ?? ""} ${input.description ?? ""}`;
   for (const rule of RULES) {
     if (rule.match.test(text)) return rule.image;
   }
   const slug = (input.category ?? "").toLowerCase().replace(/\s+/g, "-");
-  return CATEGORY_FALLBACK[slug] ?? "/foods/white-bg/food-healthy.png";
+  return CATEGORY_ICONS[slug] ?? "/foods/white-bg/food-healthy.png";
 }
 
 /** Cover for restaurant cards/detail: logo → image → first dish photo → cuisine icon. */
@@ -60,8 +89,10 @@ export function resolveRestaurantCover(
   },
   foods?: Array<{ imageUrl?: string | null; name?: string; category?: string; description?: string; popular?: boolean }>
 ) {
-  if (restaurant.logoUrl) return restaurant.logoUrl;
-  if (restaurant.imageUrl) return restaurant.imageUrl;
+  const logo = resolveBackendMediaUrl(restaurant.logoUrl);
+  if (logo) return logo;
+  const cover = resolveBackendMediaUrl(restaurant.imageUrl);
+  if (cover) return cover;
 
   if (foods?.length) {
     const preferred = foods.find((food) => food.popular && (food.imageUrl || food.name)) ?? foods[0];
@@ -70,7 +101,7 @@ export function resolveRestaurantCover(
   }
 
   for (const tag of restaurant.tags ?? []) {
-    const fromTag = CATEGORY_FALLBACK[tag];
+    const fromTag = CATEGORY_ICONS[tag];
     if (fromTag) return fromTag;
   }
 

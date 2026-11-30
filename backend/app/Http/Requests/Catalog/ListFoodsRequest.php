@@ -22,6 +22,7 @@ class ListFoodsRequest extends FormRequest
             'popular' => ['nullable'],
             'available' => ['nullable'],
             'only_available' => ['nullable'],
+            'include_unavailable' => ['nullable'],
             'menu_category_id' => ['nullable', 'integer', 'min:1'],
             'category_id' => ['nullable', 'integer', 'min:1'],
             'category' => ['nullable', 'string', 'max:255'],
@@ -49,12 +50,20 @@ class ListFoodsRequest extends FormRequest
 
     public function availableFilter(): ?bool
     {
-        $raw = $this->has('available') ? $this->input('available') : $this->input('only_available');
-        if ($raw === '' || $raw === null) {
+        if (filter_var($this->input('include_unavailable', false), FILTER_VALIDATE_BOOLEAN)) {
             return null;
         }
 
-        return filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        $raw = $this->has('available') ? $this->input('available') : $this->input('only_available');
+        if ($raw === '' || $raw === null) {
+            return true;
+        }
+
+        if (is_string($raw) && strtolower(trim($raw)) === 'all') {
+            return null;
+        }
+
+        return filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
     }
 
     public function menuCategoryId(): ?int

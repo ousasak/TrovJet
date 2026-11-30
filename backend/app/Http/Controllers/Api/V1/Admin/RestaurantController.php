@@ -2,13 +2,13 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
-use App\Actions\Admin\UpdateRestaurantStatusAction;
 use App\Enums\Catalog\RestaurantKind;
 use App\Enums\Catalog\RestaurantStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\UpdateRestaurantStatusRequest;
 use App\Http\Resources\Catalog\RestaurantResource;
 use App\Models\Catalog\Restaurant;
+use App\Services\Catalog\RestaurantService;
 use App\Support\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -64,12 +64,12 @@ class RestaurantController extends Controller
     public function updateStatus(
         UpdateRestaurantStatusRequest $request,
         Restaurant $restaurant,
-        UpdateRestaurantStatusAction $action,
+        RestaurantService $restaurantService,
     ): JsonResponse {
         Gate::authorize('updateStatus', $restaurant);
 
         $status = RestaurantStatus::from($request->string('status')->toString());
-        $updated = $action->execute($restaurant, $status, $request->user());
+        $updated = $restaurantService->updateStatus($restaurant, $status, $request->user());
         $updated->load(['city', 'categories', 'foods'])->loadCount('foods');
 
         return ApiResponse::success(

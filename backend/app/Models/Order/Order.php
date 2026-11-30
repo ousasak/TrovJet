@@ -24,6 +24,7 @@ class Order extends Model
         'idempotency_key',
         'restaurant_id',
         'user_id',
+        'created_by_user_id',
         'customer_name',
         'customer_phone',
         'coupon_id',
@@ -32,6 +33,9 @@ class Order extends Model
         'fulfilment',
         'payment_method',
         'payment_status',
+        'payment_reference',
+        'payment_verified_at',
+        'payment_verified_by_user_id',
         'status',
         'currency',
         'exchange_rate',
@@ -42,6 +46,7 @@ class Order extends Model
         'total',
         'paid_amount',
         'change_amount',
+        'refunded_amount',
         'delivery_address',
         'special_instructions',
         'placed_at',
@@ -66,7 +71,9 @@ class Order extends Model
             'total' => 'float',
             'paid_amount' => 'float',
             'change_amount' => 'float',
+            'refunded_amount' => 'float',
             'delivery_address' => 'array',
+            'payment_verified_at' => 'datetime',
             'placed_at' => 'datetime',
         ];
     }
@@ -97,6 +104,16 @@ class Order extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function createdBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    public function paymentVerifiedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'payment_verified_by_user_id');
+    }
+
     public function coupon(): BelongsTo
     {
         return $this->belongsTo(Coupon::class);
@@ -110,5 +127,57 @@ class Order extends Model
     public function statusHistories(): HasMany
     {
         return $this->hasMany(OrderStatusHistory::class)->orderBy('occurred_at');
+    }
+
+    /**
+     * Confirmed commercial value of qualifying orders (non-cancelled, non-refunded).
+     */
+    public function bookedAmount(): float
+    {
+        $status = $this->status instanceof OrderStatus ? $this->status : OrderStatus::from((string) $this->status);
+        $paymentStatus = $this->payment_status instanceof PaymentStatus ? $this->payment_status : PaymentStatus::from((string) $this->payment_status);
+
+        if ($status === OrderStatus::Cancelled || $paymentStatus === PaymentStatus::Refunded) {
+            return 0.0;
+        }
+
+        return round((float) $this->total, 2);
+    }
+
+    /**
+     * Actual amount successfully paid and verified.
+     */
+    public function collectedAmount(): float
+    {
+        $status = $this->status instanceof OrderStatus ? $this->status : OrderStatus::from((string) $this->status);
+        $paymentStatus = $this->payment_status instanceof PaymentStatus ? $this->payment_status : PaymentStatus::from((string) $this->payment_status);
+
+        if ($status === OrderStatus::Cancelled || $paymentStatus !== PaymentStatus::Paid) {
+            return 0.0;
+        }
+
+        return round((float) $this->total, 2);
+    }
+
+    /**
+     * Remaining balance owed by the customer on active qualifying orders.
+     */
+    public function outstandingAmount(): float
+    {
+        return round(max($this->bookedAmount() - $this->collectedAmount(), 0.0), 2);
+    }
+
+    /**
+     * Actual amount refunded for refunded orders.
+     */
+    public function refundedAmountValue(): float
+    {
+        $paymentStatus = $this->payment_status instanceof PaymentStatus ? $this->payment_status : PaymentStatus::from((string) $this->payment_status);
+
+        if ($paymentStatus !== PaymentStatus::Refunded) {
+            return 0.0;
+        }
+
+        return round((float) ($this->refunded_amount ?? $this->total), 2);
     }
 }

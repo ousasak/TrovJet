@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { AuthForm } from "@/components/auth/auth-form";
 import { AuthShell } from "@/components/auth/auth-shell";
 
@@ -6,8 +7,10 @@ export const metadata: Metadata = { title: "Create account", robots: { index: fa
 
 export default function RegisterPage() {
   return (
-    <AuthShell title="Create your account" subtitle="Free delivery offers on your first order from selected partners.">
-      <AuthForm mode="register" />
+    <AuthShell mode="register">
+      <Suspense fallback={null}>
+        <AuthForm mode="register" />
+      </Suspense>
     </AuthShell>
   );
 }

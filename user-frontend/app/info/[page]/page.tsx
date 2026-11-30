@@ -30,8 +30,8 @@ const pages: Record<string, { title: string; sections: { heading: string; body: 
   privacy: {
     title: "Privacy policy",
     sections: [
-      { heading: "Draft policy", body: "This policy is a development placeholder. In the current demo, your cart, addresses and orders are stored only in this browser." },
-      { heading: "Your data", body: "TrovJet will never sell your personal data. Passwords are never stored in plain text." },
+      { heading: "Data storage", body: "Account details, saved addresses, and submitted orders are persisted securely on TrovJet's Laravel API and PostgreSQL database, while your in-progress shopping cart is kept in browser storage until checkout." },
+      { heading: "Your data", body: "TrovJet will never sell your personal data. Passwords are always hashed on the server and never stored in plain text." },
     ],
   },
 };

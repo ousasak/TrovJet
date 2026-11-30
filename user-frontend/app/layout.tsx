@@ -3,6 +3,7 @@ import { Manrope, Noto_Sans_Khmer, Sora } from "next/font/google";
 import { HtmlLang } from "@/components/layout/html-lang";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
+import { Providers } from "@/components/providers";
 import { appConfig } from "@/lib/config";
 import "./globals.css";
 
@@ -44,20 +45,22 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${manrope.variable} ${sora.variable} ${khmer.variable} h-full antialiased`}>
+    <html lang="km" className={`${manrope.variable} ${sora.variable} ${khmer.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
-        <HtmlLang />
-        <a
-          href="#main"
-          className="sr-only z-[70] rounded-full bg-primary px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
-        >
-          Skip to content
-        </a>
-        <SiteHeader />
-        <main id="main" className="flex-1">
-          {children}
-        </main>
-        <SiteFooter />
+        <Providers>
+          <HtmlLang />
+          <a
+            href="#main"
+            className="sr-only z-[70] rounded-full bg-primary px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+          >
+            TrovJet
+          </a>
+          <SiteHeader />
+          <main id="main" className="flex-1">
+            {children}
+          </main>
+          <SiteFooter />
+        </Providers>
       </body>
     </html>
   );

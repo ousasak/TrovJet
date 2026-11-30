@@ -133,12 +133,13 @@ class SingleShopSellingTest extends TestCase
                 ],
             ]);
 
-        // $2.20 - 10% pickup discount ($0.22) = $1.98 total; paid $10.00 => change $8.02
+        // POS walk-in counter order does NOT apply online pickup_discount_percent ($2.20 total; paid $10.00 => change $7.80)
         $posResponse->assertCreated()
             ->assertJsonPath('data.channel', 'pos')
-            ->assertJsonPath('data.summary.total', 1.98)
+            ->assertJsonPath('data.summary.discount', 0)
+            ->assertJsonPath('data.summary.total', 2.2)
             ->assertJsonPath('data.paidAmount', 10)
-            ->assertJsonPath('data.changeAmount', 8.02)
+            ->assertJsonPath('data.changeAmount', 7.8)
             ->assertJsonPath('data.paymentStatus', PaymentStatus::Paid->value)
             ->assertJsonPath('data.status', OrderStatus::Delivered->value);
 
@@ -184,6 +185,10 @@ class SingleShopSellingTest extends TestCase
                     [
                         'food_id' => 'sovann-khmer-kitchen--amok-trey',
                         'quantity' => 1,
+                        'selections' => [
+                            ['group_id' => 'portion', 'choice_id' => 'regular'],
+                            ['group_id' => 'spice', 'choice_id' => 'mild'],
+                        ],
                     ],
                 ],
             ])
@@ -207,6 +212,7 @@ class SingleShopSellingTest extends TestCase
             ->assertOk()
             ->assertJsonCount(3, 'data');
 
+        // Completing delivery does NOT auto-mark an unpaid order as PAID without payment verification
         $this->actingAs($owner)
             ->patchJson('/api/v1/pos/orders/F24-SOV-0003/status', [
                 'status' => OrderStatus::Delivered->value,
@@ -214,6 +220,15 @@ class SingleShopSellingTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.status', OrderStatus::Delivered->value)
+            ->assertJsonPath('data.paymentStatus', PaymentStatus::Unpaid->value);
+
+        // Explicit payment verification marks it PAID
+        $this->actingAs($owner)
+            ->patchJson('/api/v1/pos/orders/F24-SOV-0003/payment', [
+                'payment_status' => PaymentStatus::Paid->value,
+                'paid_amount' => 8.95,
+            ])
+            ->assertOk()
             ->assertJsonPath('data.paymentStatus', PaymentStatus::Paid->value);
 
         // Delivered order cannot transition again

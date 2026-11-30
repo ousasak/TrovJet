@@ -11,7 +11,7 @@ import { api } from "@/lib/api";
 import { useAuthSession } from "@/lib/auth";
 import { useLanguage } from "@/lib/i18n";
 import { paymentMethodLabelKey } from "@/lib/labels";
-import { formatUsd } from "@/lib/utils";
+import { formatDateInCambodia, formatUsd } from "@/lib/utils";
 import type { SalesReport } from "@/types";
 
 export default function ReportsPage() {
@@ -34,12 +34,26 @@ export default function ReportsPage() {
     enabled: Boolean(session.token),
   });
 
+  function applyPresetDays(daysBack: number) {
+    const now = new Date();
+    const toStr = formatDateInCambodia(now);
+    const fromDate = new Date(now.getTime() - daysBack * 86_400_000);
+    const fromStr = formatDateInCambodia(fromDate);
+    setDateFrom(fromStr);
+    setDateTo(toStr);
+  }
+
   function exportCsv() {
     const report = reportQuery.data;
     if (!report) return;
     const rows = [
-      ["Date", "Orders", "Revenue (USD)"],
-      ...report.dailySeries.map((d) => [d.date, String(d.orders), d.revenue.toFixed(2)]),
+      ["Date", "Orders", "Booked Revenue (USD)", "Collected Revenue (USD)"],
+      ...report.dailySeries.map((d) => [
+        d.date,
+        String(d.orders),
+        (d.bookedRevenue ?? d.revenue).toFixed(2),
+        (d.collectedRevenue ?? 0).toFixed(2),
+      ]),
     ];
     const csv = rows.map((r) => r.join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -52,6 +66,10 @@ export default function ReportsPage() {
   }
 
   const report = reportQuery.data;
+  const bookedRevenue = report?.summary.bookedRevenue ?? report?.summary.netRevenue ?? 0;
+  const collectedRevenue = report?.summary.collectedRevenue ?? 0;
+  const outstandingBalance = report?.summary.outstandingBalance ?? 0;
+  const refundedAmount = report?.summary.refundedAmount ?? 0;
 
   return (
     <AdminShell title={t("reports.title")} subtitle={t("reports.subtitle")}>
@@ -80,6 +98,17 @@ export default function ReportsPage() {
                 className="h-10 rounded-xl border border-border bg-background px-3 text-xs font-medium outline-none focus:border-primary"
               />
             </label>
+            <div className="flex flex-wrap gap-1.5 pb-0.5">
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPresetDays(0)}>
+                {t("reports.presetToday")}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPresetDays(6)}>
+                {t("reports.presetWeek")}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPresetDays(29)}>
+                {t("reports.presetMonth")}
+              </Button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -119,30 +148,73 @@ export default function ReportsPage() {
           <>
             <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-[var(--radius)] border border-border bg-card p-4">
-                <p className="text-xs font-semibold text-muted">{t("reports.netRevenue")}</p>
+                <p className="text-xs font-semibold text-muted">{t("reports.bookedRevenue")}</p>
                 <p className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold text-foreground">
-                  {formatUsd(report.summary.netRevenue)}
+                  {formatUsd(bookedRevenue)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {t("reports.grossSales")}: {formatUsd(report.summary.grossSales)}
                 </p>
               </div>
               <div className="rounded-[var(--radius)] border border-border bg-card p-4">
-                <p className="text-xs font-semibold text-muted">{t("reports.grossSales")}</p>
-                <p className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold text-foreground">
-                  {formatUsd(report.summary.grossSales)}
+                <p className="text-xs font-semibold text-muted">{t("reports.collectedRevenue")}</p>
+                <p className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold text-success">
+                  {formatUsd(collectedRevenue)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {t("reports.avgOrder")}: {formatUsd(report.summary.averageOrderValue)}
                 </p>
               </div>
               <div className="rounded-[var(--radius)] border border-border bg-card p-4">
-                <p className="text-xs font-semibold text-muted">{t("reports.discounts")}</p>
+                <p className="text-xs font-semibold text-muted">{t("reports.outstandingBalance")}</p>
                 <p className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold text-warning">
-                  {formatUsd(report.summary.discounts)}
+                  {formatUsd(outstandingBalance)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {t("reports.discounts")}: {formatUsd(report.summary.discounts)}
                 </p>
               </div>
               <div className="rounded-[var(--radius)] border border-border bg-card p-4">
-                <p className="text-xs font-semibold text-muted">{t("reports.avgOrder")}</p>
-                <p className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold text-primary">
-                  {formatUsd(report.summary.averageOrderValue)}
+                <p className="text-xs font-semibold text-muted">{t("reports.refundedAmount")}</p>
+                <p className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold text-error">
+                  {formatUsd(refundedAmount)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {report.summary.totalOrders} {t("dashboard.ordersCountUnit")}
                 </p>
               </div>
             </section>
+
+            {report.periods && (
+              <section className="grid gap-4 sm:grid-cols-3">
+                {(
+                  [
+                    { label: t("reports.presetToday"), data: report.periods.today },
+                    { label: t("reports.thisWeek"), data: report.periods.week },
+                    { label: t("reports.thisMonth"), data: report.periods.month },
+                  ] as const
+                ).map((period) => (
+                  <div
+                    key={period.label}
+                    className="rounded-[var(--radius)] border border-border bg-card p-4 text-xs"
+                  >
+                    <p className="font-bold text-foreground">{period.label}</p>
+                    <div className="mt-2 flex items-baseline justify-between">
+                      <span className="text-muted">{t("reports.bookedRevenue")}</span>
+                      <span className="font-bold text-foreground">
+                        {formatUsd(period.data.bookedRevenue)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between">
+                      <span className="text-muted">{t("reports.collectedRevenue")}</span>
+                      <span className="font-bold text-success">
+                        {formatUsd(period.data.collectedRevenue)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
 
             <section className="rounded-[var(--radius)] border border-border bg-card p-5">
               <h2 className="mb-3 font-[family-name:var(--font-display)] text-base font-bold text-foreground">
@@ -163,11 +235,13 @@ export default function ReportsPage() {
                         {t("orders.channelStorefront")}
                       </p>
                       <p className="text-xs text-muted">
-                        {report.byChannel.storefront.orders} {t("dashboard.totalOrders")}
+                        {report.byChannel.storefront.orders} {t("dashboard.ordersCountUnit")} ·{" "}
+                        {t("reports.collectedRevenue")}:{" "}
+                        {formatUsd(report.byChannel.storefront.collectedRevenue ?? 0)}
                       </p>
                     </div>
                     <p className="font-bold text-foreground">
-                      {formatUsd(report.byChannel.storefront.revenue)}
+                      {formatUsd(report.byChannel.storefront.bookedRevenue ?? report.byChannel.storefront.revenue)}
                     </p>
                   </div>
                   <div className="flex items-center justify-between rounded-xl border border-border bg-background/60 p-3.5">
@@ -176,11 +250,13 @@ export default function ReportsPage() {
                         {t("orders.channelPos")}
                       </p>
                       <p className="text-xs text-muted">
-                        {report.byChannel.pos.orders} {t("dashboard.totalOrders")}
+                        {report.byChannel.pos.orders} {t("dashboard.ordersCountUnit")} ·{" "}
+                        {t("reports.collectedRevenue")}:{" "}
+                        {formatUsd(report.byChannel.pos.collectedRevenue ?? 0)}
                       </p>
                     </div>
                     <p className="font-bold text-foreground">
-                      {formatUsd(report.byChannel.pos.revenue)}
+                      {formatUsd(report.byChannel.pos.bookedRevenue ?? report.byChannel.pos.revenue)}
                     </p>
                   </div>
                 </div>
@@ -204,11 +280,13 @@ export default function ReportsPage() {
                             {t(paymentMethodLabelKey(item.method))}
                           </p>
                           <p className="text-xs text-muted">
-                            {item.orders} {t("dashboard.totalOrders")}
+                            {item.orders} {t("dashboard.ordersCountUnit")} ·{" "}
+                            {t("reports.collectedRevenue")}:{" "}
+                            {formatUsd(item.collectedRevenue ?? 0)}
                           </p>
                         </div>
                         <p className="font-bold text-foreground">
-                          {formatUsd(item.revenue)}
+                          {formatUsd(item.bookedRevenue ?? item.revenue)}
                         </p>
                       </div>
                     ))}
@@ -230,7 +308,7 @@ export default function ReportsPage() {
                       <tr>
                         <th className="py-2.5 pr-4">{t("foods.name")}</th>
                         <th className="px-4 py-2.5">{t("reports.qtySold")}</th>
-                        <th className="py-2.5 pl-4 text-right">{t("reports.netRevenue")}</th>
+                        <th className="py-2.5 pl-4 text-right">{t("reports.bookedRevenue")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">

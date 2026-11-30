@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Enums\Order\OrderChannel;
+use App\Enums\Order\OrderStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Customer\PlaceOrderRequest;
 use App\Http\Resources\Order\OrderResource;
@@ -19,9 +20,11 @@ class OrderController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        $statusFilter = OrderStatus::tryFrom(strtoupper(trim((string) $request->query('status', ''))));
 
         $orders = Order::query()
             ->where('user_id', $user->id)
+            ->when($statusFilter !== null, fn ($query) => $query->where('status', $statusFilter->value))
             ->with(['restaurant', 'user', 'items', 'statusHistories'])
             ->latest('placed_at')
             ->paginate(perPage: min(max((int) $request->input('per_page', 15), 1), 50));
@@ -30,6 +33,19 @@ class OrderController extends Controller
             data: OrderResource::collection($orders->getCollection())->resolve($request),
             message: 'Customer orders loaded',
             meta: ApiResponse::paginationMeta($orders),
+        );
+    }
+
+    public function preview(PlaceOrderRequest $request, OrderService $orderService): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $quote = $orderService->previewOrder($user, $request->validated(), OrderChannel::Storefront);
+
+        return ApiResponse::success(
+            data: $quote,
+            message: 'Order quote calculated',
         );
     }
 

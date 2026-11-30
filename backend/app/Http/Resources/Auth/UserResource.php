@@ -23,6 +23,7 @@ class UserResource extends JsonResource
             'email' => $this->email,
             'phone' => $this->phone,
             'role' => $this->role instanceof UserRole ? $this->role->value : (string) $this->role,
+            'restaurantId' => $this->restaurant_id !== null ? (int) $this->restaurant_id : null,
             'createdAt' => $this->created_at?->toIso8601String(),
         ];
     }

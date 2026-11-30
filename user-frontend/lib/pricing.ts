@@ -1,31 +1,22 @@
+import { api } from "@/lib/api";
 import { appConfig } from "@/lib/config";
-import type { CartLine, Fulfilment, PriceSummary, Restaurant } from "@/types";
+import type {
+  CartLine,
+  Coupon,
+  CouponValidationResult,
+  Fulfilment,
+  OrderPreview,
+  PriceSummary,
+  Restaurant,
+} from "@/types";
 
-// Display estimate only. The TrovJet API recalculates every total server-side when orders are created.
+export type { Coupon };
 
 const cents = (value: number) => Math.round(value * 100);
 const dollars = (value: number) => value / 100;
 
-export type Coupon = {
-  code: string;
-  description: string;
-  type: "percent" | "fixed" | "free_delivery";
-  value: number;
-  minimumOrder: number;
-  maximumDiscount?: number;
-};
-
-export const demoCoupons: Coupon[] = [
-  { code: "TROV10", description: "10% off, min $10, max $5", type: "percent", value: 10, minimumOrder: 10, maximumDiscount: 5 },
-  { code: "WELCOME", description: "$2 off orders over $8", type: "fixed", value: 2, minimumOrder: 8 },
-  { code: "FREEDEL", description: "Free delivery on orders over $5", type: "free_delivery", value: 0, minimumOrder: 5 },
-];
-
-export function findCoupon(code: string) {
-  return demoCoupons.find((coupon) => coupon.code === code.trim().toUpperCase());
-}
-
-export function lineTotal(line: CartLine) {
+export function lineTotal(line: CartLine & { lineTotal?: number }) {
+  if (typeof line.lineTotal === "number") return line.lineTotal;
   return dollars(cents(line.unitPrice) * line.quantity);
 }
 
@@ -33,46 +24,96 @@ export function cartSubtotal(lines: CartLine[]) {
   return dollars(lines.reduce((sum, line) => sum + cents(line.unitPrice) * line.quantity, 0));
 }
 
-export function couponError(coupon: Coupon | undefined, subtotal: number) {
-  if (!coupon) return "This code is not valid.";
-  if (subtotal < coupon.minimumOrder) return `Spend at least $${coupon.minimumOrder.toFixed(2)} to use ${coupon.code}.`;
-  return null;
-}
-
-export function calculateSummary(
+export function calculateEstimatedSummary(
   lines: CartLine[],
   restaurant: Restaurant | undefined,
   fulfilment: Fulfilment,
-  coupon?: Coupon
+  coupon?: CouponValidationResult
 ): PriceSummary {
-  const subtotal = cents(cartSubtotal(lines));
-  let deliveryFee = fulfilment === "delivery" && restaurant ? cents(restaurant.deliveryFee) : 0;
-  let discount = 0;
+  const subtotalCents = cents(cartSubtotal(lines));
+  let deliveryFeeCents = 0;
+  let serviceFeeCents = 0;
 
-  if (fulfilment === "pickup" && restaurant?.pickupDiscountPercent) {
-    discount += Math.round((subtotal * restaurant.pickupDiscountPercent) / 100);
+  if (fulfilment === "delivery" && restaurant) {
+    deliveryFeeCents = cents(restaurant.deliveryFee);
+    if (
+      restaurant.freeDeliveryThreshold != null &&
+      dollars(subtotalCents) >= restaurant.freeDeliveryThreshold
+    ) {
+      deliveryFeeCents = 0;
+    }
+    serviceFeeCents = subtotalCents > 0 ? cents(restaurant.serviceFee ?? appConfig.serviceFeeRate * dollars(subtotalCents)) : 0;
   }
 
-  if (coupon && !couponError(coupon, dollars(subtotal))) {
-    if (coupon.type === "percent") {
-      const raw = Math.round((subtotal * coupon.value) / 100);
-      discount += coupon.maximumDiscount ? Math.min(raw, cents(coupon.maximumDiscount)) : raw;
-    } else if (coupon.type === "fixed") {
-      discount += cents(coupon.value);
-    } else {
-      deliveryFee = 0;
+  let discountCents = 0;
+  if (fulfilment === "pickup" && restaurant?.pickupDiscountPercent) {
+    discountCents += Math.round((subtotalCents * restaurant.pickupDiscountPercent) / 100);
+  }
+
+  if (coupon) {
+    discountCents += cents(coupon.estimatedDiscount);
+    if (coupon.freeDelivery) {
+      deliveryFeeCents = 0;
     }
   }
 
-  discount = Math.min(discount, subtotal);
-  const serviceFee = subtotal > 0 ? Math.round(subtotal * appConfig.serviceFeeRate) : 0;
-  const total = subtotal - discount + deliveryFee + serviceFee;
+  discountCents = Math.min(discountCents, subtotalCents);
+  const totalCents = Math.max(subtotalCents - discountCents, 0) + deliveryFeeCents + serviceFeeCents;
 
   return {
-    subtotal: dollars(subtotal),
-    discount: dollars(discount),
-    deliveryFee: dollars(deliveryFee),
-    serviceFee: dollars(serviceFee),
-    total: dollars(total),
+    subtotal: dollars(subtotalCents),
+    discount: dollars(discountCents),
+    deliveryFee: dollars(deliveryFeeCents),
+    serviceFee: dollars(serviceFeeCents),
+    total: dollars(totalCents),
   };
+}
+
+export async function validateCouponCode(input: {
+  code: string;
+  subtotal: number;
+  fulfilment: Fulfilment;
+  restaurantSlug?: string;
+}): Promise<CouponValidationResult> {
+  const query = new URLSearchParams({
+    code: input.code.trim().toUpperCase(),
+    subtotal: input.subtotal.toFixed(2),
+    channel: "storefront",
+    fulfilment: input.fulfilment,
+  });
+  if (input.restaurantSlug) {
+    query.set("restaurant_slug", input.restaurantSlug);
+  }
+
+  const response = await api.get<CouponValidationResult>(`/coupons/validate?${query.toString()}`, {
+    skipAuthClear: true,
+  });
+  return response.data;
+}
+
+export async function previewCustomerOrder(input: {
+  restaurantSlug: string;
+  fulfilment: Fulfilment;
+  paymentMethod: string;
+  couponCode?: string | null;
+  lines: CartLine[];
+}): Promise<OrderPreview> {
+  const response = await api.post<OrderPreview>("/customer/orders/preview", {
+    restaurant_slug: input.restaurantSlug,
+    fulfilment: input.fulfilment,
+    payment_method: input.paymentMethod,
+    coupon_code: input.couponCode || null,
+    items: input.lines.map((line) => ({
+      food_id: line.foodId,
+      quantity: line.quantity,
+      selections: line.selections.map((s) => ({
+        group_id: s.groupId,
+        choice_id: s.choiceId,
+      })),
+      addon_ids: line.addons.map((a) => a.id),
+      note: line.note,
+    })),
+  });
+
+  return response.data;
 }

@@ -80,6 +80,9 @@ export default function OrdersPage() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<AdminOrder | null>(null);
+  const [verifyingOrder, setVerifyingOrder] = useState<AdminOrder | null>(null);
+  const [verifyAmount, setVerifyAmount] = useState("");
+  const [verifyReference, setVerifyReference] = useState("");
 
   const ordersQuery = useQuery({
     queryKey: [
@@ -125,16 +128,26 @@ export default function OrdersPage() {
     mutationFn: async ({
       orderNumber,
       paymentStatus,
+      paidAmount,
+      paymentReference,
     }: {
       orderNumber: string;
       paymentStatus: PaymentStatus;
+      paidAmount?: number;
+      paymentReference?: string;
     }) => {
       return api.patch<AdminOrder>(`/pos/orders/${orderNumber}/payment`, {
         payment_status: paymentStatus,
+        paid_amount: paidAmount,
+        payment_reference: paymentReference,
       });
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      setVerifyingOrder(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
+      ]);
     },
   });
 
@@ -490,24 +503,38 @@ export default function OrdersPage() {
                                   </div>
 
                                   <div className="space-y-2.5 text-xs">
-                                    {order.paymentStatus !== "PAID" && (
-                                      <div className="flex items-center justify-between rounded-lg border border-border bg-card p-3">
-                                        <span className="font-bold text-muted">
-                                          {t("orders.colPayment")}
-                                        </span>
-                                        <Button
-                                          size="sm"
-                                          variant="success"
-                                          disabled={updatePaymentMutation.isPending}
-                                          onClick={() =>
-                                            updatePaymentMutation.mutate({
-                                              orderNumber: order.number,
-                                              paymentStatus: "PAID",
-                                            })
-                                          }
-                                        >
-                                          {t("orders.markPaid")}
-                                        </Button>
+                                    {order.paymentStatus !== "PAID" && order.paymentStatus !== "REFUNDED" && (
+                                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-3">
+                                        <div>
+                                          <span className="font-bold text-muted">
+                                            {t("orders.colPayment")}
+                                          </span>
+                                          <p className="mt-0.5 text-[11px] text-warning">
+                                            {t("orders.awaitingVerification")} · {t("orders.outstanding")}:{" "}
+                                            {formatUsd(order.outstandingBalance ?? order.summary.total)}
+                                          </p>
+                                        </div>
+                                        {order.status !== "CANCELLED" && (
+                                          <Button
+                                            size="sm"
+                                            variant="success"
+                                            disabled={updatePaymentMutation.isPending}
+                                            onClick={() => {
+                                              setVerifyingOrder(order);
+                                              setVerifyAmount(order.summary.total.toFixed(2));
+                                              setVerifyReference(order.paymentReference ?? "");
+                                            }}
+                                          >
+                                            {t("orders.verifyPayment")}
+                                          </Button>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {order.paymentReference && (
+                                      <div className="rounded-lg border border-border bg-card p-3">
+                                        <p className="font-bold text-muted">{t("orders.paymentRef")}</p>
+                                        <p className="mt-1 font-mono text-foreground">{order.paymentReference}</p>
                                       </div>
                                     )}
 
@@ -568,6 +595,79 @@ export default function OrdersPage() {
           </>
         )}
       </div>
+
+      {/* Verify Payment Modal */}
+      <Modal
+        open={Boolean(verifyingOrder)}
+        onClose={() => setVerifyingOrder(null)}
+        title={verifyingOrder ? `${t("orders.verifyPayment")} · ${verifyingOrder.number}` : ""}
+        size="md"
+      >
+        {verifyingOrder && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              updatePaymentMutation.mutate({
+                orderNumber: verifyingOrder.number,
+                paymentStatus: "PAID",
+                paidAmount: verifyAmount ? Number(verifyAmount) : verifyingOrder.summary.total,
+                paymentReference: verifyReference.trim() || undefined,
+              });
+            }}
+            className="space-y-4 text-xs"
+          >
+            <div className="rounded-xl bg-background p-3">
+              <div className="flex justify-between font-semibold text-foreground">
+                <span>{t("orders.colTotal")}</span>
+                <span>{formatUsd(verifyingOrder.summary.total)}</span>
+              </div>
+              <p className="mt-1 text-muted">
+                {t(paymentMethodLabelKey(verifyingOrder.paymentMethod))}
+              </p>
+            </div>
+
+            <label className="block">
+              <span className="font-semibold text-foreground">{t("orders.verifiedAmount")}</span>
+              <input
+                required
+                type="number"
+                step="0.01"
+                min="0"
+                value={verifyAmount}
+                onChange={(e) => setVerifyAmount(e.target.value)}
+                className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </label>
+
+            <label className="block">
+              <span className="font-semibold text-foreground">{t("orders.paymentRef")}</span>
+              <input
+                value={verifyReference}
+                onChange={(e) => setVerifyReference(e.target.value)}
+                placeholder="KHQR / ABA Ref..."
+                className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 font-mono text-sm outline-none focus:border-primary"
+              />
+            </label>
+
+            {updatePaymentMutation.isError && (
+              <p role="alert" className="font-medium text-error">
+                {updatePaymentMutation.error instanceof Error
+                  ? updatePaymentMutation.error.message
+                  : t("common.errorTitle")}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setVerifyingOrder(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" variant="success" disabled={updatePaymentMutation.isPending}>
+                {updatePaymentMutation.isPending ? t("common.saving") : t("orders.markPaid")}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Printable Receipt Modal */}
       <Modal

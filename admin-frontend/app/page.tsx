@@ -64,13 +64,27 @@ export default function AdminDashboardPage() {
   const shop = overview?.shop;
   const khrRate = shop?.exchangeRate ?? 4100;
 
+  const todayBooked = overview?.today.bookedRevenue ?? overview?.today.revenue ?? 0;
+  const todayCollected = overview?.today.collectedRevenue ?? 0;
+  const totalBooked = overview?.orders.bookedRevenue ?? overview?.orders.revenue ?? 0;
+  const totalCollected = overview?.orders.collectedRevenue ?? 0;
+  const totalOutstanding = overview?.orders.outstandingBalance ?? 0;
+  const totalRefunded = overview?.orders.refundedAmount ?? 0;
+
   const metricCards = overview
     ? [
         {
-          label: t("dashboard.todayRevenue"),
-          value: formatUsd(overview.today.revenue),
-          sub: `${formatKhr(overview.today.revenue, khrRate)} · ${overview.today.orders} ${t("dashboard.todayOrders")}`,
+          label: `${t("dashboard.todayRevenue")} (${t("dashboard.bookedRevenue")})`,
+          value: formatUsd(todayBooked),
+          sub: `${t("dashboard.collectedRevenue")}: ${formatUsd(todayCollected)} · ${formatKhr(todayBooked, khrRate)}`,
           icon: TrendingUp,
+          href: "/reports",
+        },
+        {
+          label: t("dashboard.collectedRevenue"),
+          value: formatUsd(totalCollected),
+          sub: `${t("dashboard.outstandingBalance")}: ${formatUsd(totalOutstanding)} · ${t("dashboard.refundedAmount")}: ${formatUsd(totalRefunded)}`,
+          icon: DollarSign,
           href: "/reports",
         },
         {
@@ -88,23 +102,16 @@ export default function AdminDashboardPage() {
           href: "/orders",
         },
         {
-          label: t("dashboard.totalRevenue"),
-          value: formatUsd(overview.orders.revenue),
-          sub: formatKhr(overview.orders.revenue, khrRate),
-          icon: DollarSign,
-          href: "/reports",
-        },
-        {
-          label: t("dashboard.totalFoods"),
-          value: overview.foods.total.toLocaleString(),
-          sub: `${overview.foods.available} ${t("dashboard.availableFoods")} · ${overview.categories} ${t("dashboard.categories")}`,
+          label: t("dashboard.bookedRevenue"),
+          value: formatUsd(totalBooked),
+          sub: formatKhr(totalBooked, khrRate),
           icon: UtensilsCrossed,
-          href: "/foods",
+          href: "/reports",
         },
         {
           label: t("dashboard.totalCustomers"),
           value: overview.customers.toLocaleString(),
-          sub: `${overview.coupons} ${t("dashboard.activeCoupons")}`,
+          sub: `${overview.foods.available}/${overview.foods.total} ${t("dashboard.availableFoods")} · ${overview.coupons} ${t("dashboard.activeCoupons")}`,
           icon: Users,
           href: "/users",
         },

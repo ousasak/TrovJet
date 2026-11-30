@@ -2,8 +2,8 @@
 
 import { Bike, Clock, Heart, MapPin, Star, Tag } from "lucide-react";
 import Link from "next/link";
+import { useStorefrontBootstrap } from "@/components/providers";
 import { VisualTile } from "@/components/ui/visual-tile";
-import { getCategory } from "@/lib/data";
 import { resolveRestaurantCover } from "@/lib/food-images";
 import { useLocale, useT } from "@/lib/i18n";
 import { useMoney } from "@/lib/money";
@@ -22,13 +22,17 @@ export function RestaurantCard({ restaurant, mode = "delivery", className }: Res
   const t = useT();
   const locale = useLocale();
   const money = useMoney();
+  const { findCategory } = useStorefrontBootstrap();
   const favorites = useStore(favoritesStore);
   const isFavorite = favorites.restaurants.includes(restaurant.slug);
+  const isOpenNow = restaurant.currentlyOpen ?? restaurant.isOpen;
+
   const tags = restaurant.tags
-    .map((tag) => getCategory(tag))
+    .map((tag) => findCategory(tag))
     .filter(Boolean)
     .map((category) => (locale === "km" ? category!.nameKm : category!.name))
     .join(" · ");
+
   const coverImage = resolveRestaurantCover(restaurant) ?? undefined;
   const isLogo = Boolean(restaurant.logoUrl) || restaurant.kind === "shop";
 
@@ -37,7 +41,7 @@ export function RestaurantCard({ restaurant, mode = "delivery", className }: Res
       <Link
         href={`/restaurants/${restaurant.slug}`}
         className="block rounded-2xl outline-offset-4"
-        aria-label={`${restaurant.name}, rated ${restaurant.rating}`}
+        aria-label={`${restaurant.name} (${restaurant.rating.toFixed(1)})`}
       >
         <div className="relative overflow-hidden rounded-2xl">
           <VisualTile
@@ -58,7 +62,7 @@ export function RestaurantCard({ restaurant, mode = "delivery", className }: Res
                 <Tag className="h-3 w-3" aria-hidden /> {restaurant.promotion}
               </span>
             )}
-            {mode === "pickup" && restaurant.pickupDiscountPercent && (
+            {mode === "pickup" && Boolean(restaurant.pickupDiscountPercent) && (
               <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-slate-950 shadow">
                 {t("pickupSave")} −{restaurant.pickupDiscountPercent}%
               </span>
@@ -68,7 +72,7 @@ export function RestaurantCard({ restaurant, mode = "delivery", className }: Res
             <Clock className="h-3 w-3 text-primary" aria-hidden />
             {mode === "pickup" ? `${Math.round(restaurant.deliveryMinutes * 0.6)}` : restaurant.deliveryMinutes} {t("min")}
           </span>
-          {!restaurant.isOpen && (
+          {!isOpenNow && (
             <div className="absolute inset-0 grid place-items-center bg-slate-950/55">
               <span className="rounded-full bg-white px-4 py-1.5 text-sm font-bold">{t("opensLater")}</span>
             </div>
@@ -85,7 +89,8 @@ export function RestaurantCard({ restaurant, mode = "delivery", className }: Res
             </span>
           </div>
           <p className="mt-0.5 line-clamp-1 text-sm text-muted">
-            {"$".repeat(restaurant.priceLevel)} · {tags}
+            {"$".repeat(restaurant.priceLevel)}
+            {tags ? ` · ${tags}` : ""}
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             {mode === "pickup" ? (
@@ -94,11 +99,12 @@ export function RestaurantCard({ restaurant, mode = "delivery", className }: Res
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-muted">
-                <Bike className="h-3.5 w-3.5" aria-hidden /> {money(restaurant.deliveryFee)}
+                <Bike className="h-3.5 w-3.5" aria-hidden />{" "}
+                {restaurant.deliveryFee === 0 ? t("free") : money(restaurant.deliveryFee)}
               </span>
             )}
             {mode === "delivery" && restaurant.freeDeliveryFirstOrder && (
-              <span className="font-semibold text-primary">{t("freeFirstOrder")}</span>
+              <span className="text-xs font-semibold text-primary">{t("freeFirstOrder")}</span>
             )}
           </p>
         </div>
@@ -108,10 +114,10 @@ export function RestaurantCard({ restaurant, mode = "delivery", className }: Res
         type="button"
         onClick={() => toggleFavorite("restaurants", restaurant.slug)}
         aria-pressed={isFavorite}
-        aria-label={isFavorite ? `Remove ${restaurant.name} from favourites` : `Save ${restaurant.name} to favourites`}
-        className="absolute right-3 top-3 grid h-10 w-10 place-items-center rounded-full bg-white/95 shadow hover:scale-105"
+        aria-label={t("favorites")}
+        className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-white/95 text-foreground shadow hover:text-primary"
       >
-        <Heart className={cn("h-5 w-5", isFavorite ? "fill-primary text-primary" : "text-slate-700")} aria-hidden />
+        <Heart className={cn("h-4 w-4", isFavorite ? "fill-primary text-primary" : "")} aria-hidden />
       </button>
     </article>
   );

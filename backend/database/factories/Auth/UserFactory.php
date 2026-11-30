@@ -4,6 +4,7 @@ namespace Database\Factories\Auth;
 
 use App\Enums\Auth\UserRole;
 use App\Models\Auth\User;
+use App\Models\Catalog\Restaurant;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -37,6 +38,21 @@ class UserFactory extends Factory
     {
         return $this->state(fn (): array => [
             'role' => UserRole::Admin->value,
+        ]);
+    }
+
+    public function owner(): static
+    {
+        return $this->state(fn (): array => [
+            'role' => UserRole::RestaurantOwner->value,
+        ]);
+    }
+
+    public function staff(Restaurant|int|null $restaurant = null): static
+    {
+        return $this->state(fn (): array => [
+            'role' => UserRole::RestaurantStaff->value,
+            'restaurant_id' => $restaurant instanceof Restaurant ? $restaurant->id : $restaurant,
         ]);
     }
 

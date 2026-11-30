@@ -4,40 +4,66 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { fetchFoods, type FoodCard } from "@/lib/catalog-api";
 import { resolveFoodImage } from "@/lib/food-images";
+import { useT } from "@/lib/i18n";
 import { useMoney } from "@/lib/money";
 
+type CatalogFetchState = {
+  resolvedKey: string;
+  foods: FoodCard[];
+  total: number;
+  totalPages: number;
+  error: string | null;
+};
+
 export function ProductsCatalog() {
+  const t = useT();
   const money = useMoney();
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
-  const [foods, setFoods] = useState<FoodCard[]>([]);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const currentKey = `${page}|${query}|${reloadTick}`;
+  const [state, setState] = useState<CatalogFetchState>({
+    resolvedKey: "",
+    foods: [],
+    total: 0,
+    totalPages: 1,
+    error: null,
+  });
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
+    const targetKey = `${page}|${query}|${reloadTick}`;
+
     fetchFoods({ page, perPage: 30, q: query || undefined })
       .then((response) => {
         if (cancelled) return;
-        setFoods(response.data);
-        setTotal(response.meta?.total ?? response.data.length);
-        setTotalPages(response.meta?.total_pages ?? 1);
+        setState({
+          resolvedKey: targetKey,
+          foods: response.data,
+          total: response.meta?.total ?? response.data.length,
+          totalPages: response.meta?.total_pages ?? 1,
+          error: null,
+        });
       })
       .catch((err: Error) => {
-        if (!cancelled) setError(err.message || "Could not load products from the API");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setState((prev) => ({
+            ...prev,
+            resolvedKey: targetKey,
+            error: err.message || t("apiLoadError"),
+          }));
+        }
       });
+
     return () => {
       cancelled = true;
     };
-  }, [page, query]);
+  }, [page, query, reloadTick, t]);
+
+  const loading = state.resolvedKey !== currentKey;
+  const error = loading ? null : state.error;
+  const { foods, total, totalPages } = state;
 
   return (
     <div className="space-y-6">
@@ -52,32 +78,43 @@ export function ProductsCatalog() {
         <input
           value={q}
           onChange={(event) => setQ(event.target.value)}
-          placeholder="Search dishes…"
+          placeholder={t("searchDishesPlaceholder")}
           className="h-12 flex-1 rounded-full border border-border bg-card px-5 text-sm outline-none focus:border-primary"
         />
         <button type="submit" className="h-12 rounded-full bg-primary px-6 font-semibold text-white hover:bg-primary-dark">
-          Search
+          {t("searchButton")}
         </button>
       </form>
 
       <p className="text-sm text-muted" aria-live="polite">
-        {loading ? "Loading…" : `${total.toLocaleString()} products from PostgreSQL`}
+        {loading ? t("loadingData") : t("productsCount", { count: total })}
       </p>
 
       {error && (
-        <p className="rounded-2xl border border-error/30 bg-red-50 p-4 text-sm text-error">
-          {error}. Start the Rails API on port 3000, then refresh.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-error/30 bg-red-50 p-4 text-sm text-error">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setReloadTick((value) => value + 1)}
+            className="rounded-full bg-white px-4 py-1.5 font-semibold text-error ring-1 ring-error/30"
+          >
+            {t("retry")}
+          </button>
+        </div>
       )}
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
         {foods.map((food) => {
           return (
-            <Link key={food.id} href={`/foods/${food.id}`} className="group rounded-2xl border border-border bg-card p-2 hover:border-primary hover:shadow-md">
-                  <div className="aspect-square overflow-hidden rounded-xl bg-white">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={resolveFoodImage(food)} alt={food.name} className="h-full w-full object-contain p-1" />
-                  </div>
+            <Link
+              key={food.id}
+              href={`/foods/${food.id}`}
+              className="group rounded-2xl border border-border bg-card p-2 hover:border-primary hover:shadow-md"
+            >
+              <div className="aspect-square overflow-hidden rounded-xl bg-white">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={resolveFoodImage(food)} alt={food.name} className="h-full w-full object-contain p-1" />
+              </div>
               <p className="mt-2 line-clamp-2 text-sm font-semibold group-hover:text-primary">{food.name}</p>
               <p className="line-clamp-1 text-xs text-muted">{food.restaurantName}</p>
               <p className="mt-1 text-sm font-bold">{money(food.discountPrice ?? food.price)}</p>
@@ -94,10 +131,10 @@ export function ProductsCatalog() {
             onClick={() => setPage((value) => Math.max(1, value - 1))}
             className="h-10 rounded-full border border-border px-4 text-sm font-semibold disabled:opacity-40"
           >
-            Previous
+            {t("previous")}
           </button>
           <span className="text-sm text-muted">
-            Page {page} / {totalPages}
+            {t("pageOf", { page, total: totalPages })}
           </span>
           <button
             type="button"
@@ -105,7 +142,7 @@ export function ProductsCatalog() {
             onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
             className="h-10 rounded-full border border-border px-4 text-sm font-semibold disabled:opacity-40"
           >
-            Next
+            {t("next")}
           </button>
         </div>
       )}

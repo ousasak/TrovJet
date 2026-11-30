@@ -1,6 +1,8 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
+export const CAMBODIA_TIMEZONE = "Asia/Phnom_Penh";
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
@@ -21,7 +23,21 @@ export function formatDateTime(iso: string | null | undefined, locale: "km" | "e
   return new Intl.DateTimeFormat(locale === "km" ? "km-KH" : "en-US", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone: CAMBODIA_TIMEZONE,
   }).format(date);
+}
+
+export function formatDateInCambodia(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: CAMBODIA_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
 }
 
 export function resolveMediaUrl(url: string | null | undefined, apiBaseUrl: string): string | null {

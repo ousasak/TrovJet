@@ -87,12 +87,20 @@ class OrderController extends Controller
 
         $validated = $request->validate([
             'payment_status' => ['required', 'string', Rule::enum(PaymentStatus::class)],
+            'paid_amount' => ['nullable', 'numeric', 'min:0'],
+            'refunded_amount' => ['nullable', 'numeric', 'min:0.01'],
+            'payment_reference' => ['nullable', 'string', 'max:120'],
+            'note' => ['nullable', 'string', 'max:255'],
         ]);
 
         $updated = $orderService->updatePaymentStatus(
             actor: $user,
             order: $order,
             paymentStatus: PaymentStatus::from($validated['payment_status']),
+            paidAmount: isset($validated['paid_amount']) ? (float) $validated['paid_amount'] : null,
+            paymentReference: $validated['payment_reference'] ?? null,
+            note: $validated['note'] ?? null,
+            refundedAmount: isset($validated['refunded_amount']) ? (float) $validated['refunded_amount'] : null,
         );
 
         return ApiResponse::success(

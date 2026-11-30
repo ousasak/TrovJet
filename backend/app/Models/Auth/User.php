@@ -8,6 +8,7 @@ use App\Models\Customer\CustomerAddress;
 use App\Models\Order\Order;
 use Database\Factories\Auth\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -26,6 +27,7 @@ class User extends Authenticatable
         'email',
         'phone',
         'role',
+        'restaurant_id',
         'password',
     ];
 
@@ -51,12 +53,35 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'role' => UserRole::class,
+            'restaurant_id' => 'integer',
         ];
     }
 
     public function isAdmin(): bool
     {
         return $this->role === UserRole::Admin;
+    }
+
+    public function restaurant(): BelongsTo
+    {
+        return $this->belongsTo(Restaurant::class);
+    }
+
+    public function canManageRestaurant(Restaurant $restaurant): bool
+    {
+        if ($this->role === UserRole::Admin) {
+            return true;
+        }
+
+        if ($this->role === UserRole::RestaurantOwner) {
+            return $restaurant->owner_id !== null && (int) $restaurant->owner_id === (int) $this->id;
+        }
+
+        if ($this->role === UserRole::RestaurantStaff) {
+            return $this->restaurant_id !== null && (int) $this->restaurant_id === (int) $restaurant->id;
+        }
+
+        return false;
     }
 
     public function addresses(): HasMany

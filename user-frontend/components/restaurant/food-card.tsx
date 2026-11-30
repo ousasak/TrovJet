@@ -25,7 +25,9 @@ export function FoodCard({ food, onSelect, restaurantName, layout = "row", disab
   const price = (
     <p className="flex items-baseline gap-2 text-sm">
       <span className="font-bold text-foreground">{money(food.discountPrice ?? food.price)}</span>
-      {food.discountPrice && <span className="text-muted line-through">{money(food.price)}</span>}
+      {food.discountPrice != null && (
+        <span className="text-muted line-through">{money(food.price)}</span>
+      )}
     </p>
   );
 
@@ -35,7 +37,7 @@ export function FoodCard({ food, onSelect, restaurantName, layout = "row", disab
         type="button"
         onClick={() => onSelect({ ...food, imageUrl })}
         disabled={unavailable}
-        className="group w-40 shrink-0 text-left disabled:opacity-60 sm:w-44"
+        className="group w-40 shrink-0 text-left disabled:cursor-not-allowed disabled:opacity-60 sm:w-44"
       >
         <div className="relative aspect-square overflow-hidden rounded-2xl bg-white ring-1 ring-border">
           <FoodPhoto name={food.name} imageUrl={imageUrl} emoji={food.emoji} className="h-full w-full" />
@@ -61,11 +63,18 @@ export function FoodCard({ food, onSelect, restaurantName, layout = "row", disab
       )}
     >
       <div className="min-w-0 flex-1">
-        {food.popular && (
-          <span className="mb-1 inline-block rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-primary">
-            {t("popular")}
-          </span>
-        )}
+        <div className="mb-1 flex flex-wrap gap-1.5">
+          {food.popular && (
+            <span className="inline-block rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-primary">
+              {t("popular")}
+            </span>
+          )}
+          {!food.available && (
+            <span className="inline-block rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-error">
+              {t("itemUnavailable")}
+            </span>
+          )}
+        </div>
         <h3 className="line-clamp-2 font-semibold">{food.name}</h3>
         <p className="mt-1 line-clamp-2 text-sm text-muted">{food.description}</p>
         <div className="mt-3">{price}</div>

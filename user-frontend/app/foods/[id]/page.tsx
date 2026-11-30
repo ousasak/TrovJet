@@ -1,18 +1,19 @@
 import type { Metadata } from "next";
 import { FoodDetailLoader } from "@/components/menu/food-detail-loader";
-import { getFood, getRestaurant } from "@/lib/data";
+import { fetchFoodServer } from "@/lib/catalog-server";
+
+export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const food = getFood(id);
-  const restaurant = food && getRestaurant(food.restaurantSlug);
-  if (!food || !restaurant) return { title: "Dish" };
-  const title = `${food.name} from ${restaurant.name}`;
+  const food = await fetchFoodServer(id);
+  if (!food) return { title: id };
+  const title = food.restaurantName ? `${food.name} — ${food.restaurantName}` : food.name;
   return {
     title,
-    description: `${food.description} Order ${food.name} from ${restaurant.name} on TrovJet.`,
+    description: food.description,
     alternates: { canonical: `/foods/${food.id}` },
     openGraph: { title, description: food.description },
   };
@@ -20,5 +21,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function FoodPage({ params }: Props) {
   const { id } = await params;
-  return <FoodDetailLoader id={id} />;
+  const initialFood = await fetchFoodServer(id);
+  return <FoodDetailLoader id={id} initialFood={initialFood} />;
 }

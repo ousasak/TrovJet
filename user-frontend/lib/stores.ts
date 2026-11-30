@@ -1,11 +1,11 @@
 "use client";
 
 import { createPersistentStore } from "@/lib/store";
-import type { Address, Cart, Currency, Locale, Order, Profile } from "@/types";
+import type { Cart, Currency, Locale } from "@/types";
 
 export const preferencesStore = createPersistentStore<{ locale: Locale; currency: Currency }>(
   "trovjet:preferences",
-  { locale: "en", currency: "USD" }
+  { locale: "km", currency: "USD" }
 );
 
 export const cartStore = createPersistentStore<Cart>("trovjet:cart", {
@@ -18,17 +18,7 @@ export const favoritesStore = createPersistentStore<{ restaurants: string[]; foo
   { restaurants: [], foods: [] }
 );
 
-export const addressesStore = createPersistentStore<Address[]>("trovjet:addresses", []);
-
-export const ordersStore = createPersistentStore<Order[]>("trovjet:orders", []);
-
 export const recentlyViewedStore = createPersistentStore<string[]>("trovjet:recent", []);
-
-export const profileStore = createPersistentStore<Profile>("trovjet:profile", {
-  name: "",
-  phone: "",
-  email: "",
-});
 
 export function toggleFavorite(type: "restaurants" | "foods", id: string) {
   favoritesStore.set((previous) => {

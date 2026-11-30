@@ -3,20 +3,22 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
+import { useCustomerAuth } from "@/components/providers";
 import { useT } from "@/lib/i18n";
 
 type HomeHeroProps = {
   dishCount?: number;
 };
 
-export function HomeHero({ dishCount = 1000 }: HomeHeroProps) {
+export function HomeHero({ dishCount = 0 }: HomeHeroProps) {
   const t = useT();
+  const { status } = useCustomerAuth();
 
   return (
     <section className="relative isolate min-h-[min(72vh,34rem)] w-full overflow-hidden bg-primary text-white">
       <Image
         src="/hero/khmer-feast.webp"
-        alt="Khmer feast — amok, lok lak, herbs and fresh dishes ready to order"
+        alt="TrovJet"
         fill
         priority
         sizes="100vw"
@@ -40,16 +42,16 @@ export function HomeHero({ dishCount = 1000 }: HomeHeroProps) {
           <p className="mt-4 max-w-md text-base text-white/85 sm:text-lg">{t("heroText")}</p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
-              href="/register"
+              href={status === "authenticated" ? "/orders" : "/register"}
               className="inline-flex h-12 items-center rounded-full bg-secondary px-7 text-sm font-bold text-slate-950 transition hover:brightness-95 motion-safe:hover:scale-[1.02]"
             >
-              {t("heroCta")}
+              {status === "authenticated" ? t("orders") : t("heroCta")}
             </Link>
             <Link
               href="/products"
               className="inline-flex h-12 items-center rounded-full border border-white/45 bg-white/10 px-7 text-sm font-bold text-white backdrop-blur-sm transition hover:bg-white/20 motion-safe:hover:scale-[1.02]"
             >
-              {t("heroBrowse").replace("{count}", String(dishCount || 1000))}
+              {dishCount > 0 ? t("heroBrowse", { count: dishCount }) : t("products")}
             </Link>
           </div>
         </div>

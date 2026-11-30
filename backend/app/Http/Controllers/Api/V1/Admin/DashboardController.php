@@ -6,6 +6,7 @@ use App\Enums\Auth\UserRole;
 use App\Enums\Catalog\RestaurantStatus;
 use App\Enums\Order\OrderChannel;
 use App\Enums\Order\OrderStatus;
+use App\Enums\Order\PaymentStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Catalog\RestaurantResource;
 use App\Models\Auth\User;
@@ -16,21 +17,29 @@ use App\Models\Catalog\Restaurant;
 use App\Models\Order\Order;
 use App\Models\Order\OrderItem;
 use App\Services\Catalog\CurrentShopService;
+use App\Services\Order\RevenueMetricsService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    public function __invoke(Request $request, CurrentShopService $currentShop): JsonResponse
-    {
+    public function __invoke(
+        Request $request,
+        CurrentShopService $currentShop,
+        RevenueMetricsService $metrics,
+    ): JsonResponse {
         if ($request->user()?->role !== UserRole::Admin) {
             return ApiResponse::error(message: 'Forbidden', status: 403);
         }
 
+        $tz = $metrics->timezone();
+        $now = now($tz);
+        $todayStart = $now->copy()->startOfDay();
+        $todayEnd = $now->copy()->endOfDay();
+        $weekStart = $now->copy()->subDays(6)->startOfDay();
+
         $shop = $currentShop->resolve(requireApproved: false);
-        $todayStart = now()->startOfDay();
-        $weekStart = now()->subDays(6)->startOfDay();
 
         $orderBase = Order::query();
         $shopFoods = Food::query();
@@ -43,36 +52,22 @@ class DashboardController extends Controller
             $menuCategoryCount = MenuCategory::query()->where('restaurant_id', $shop->id)->count();
         }
 
-        $todayOrdersQuery = (clone $orderBase)->where('placed_at', '>=', $todayStart);
+        $allOrderSummary = $metrics->summarizeQuery(clone $orderBase);
+
+        $todayOrdersQuery = (clone $orderBase)->whereBetween('placed_at', [$todayStart, $todayEnd]);
+        $todaySummary = $metrics->summarizeQuery(clone $todayOrdersQuery);
+
         $recentSeriesOrders = (clone $orderBase)
-            ->where('placed_at', '>=', $weekStart)
-            ->get(['placed_at', 'total', 'status', 'channel']);
+            ->whereBetween('placed_at', [$weekStart, $todayEnd])
+            ->get(['placed_at', 'total', 'status', 'payment_status', 'refunded_amount']);
 
-        $seriesMap = [];
-        for ($i = 6; $i >= 0; $i--) {
-            $day = now()->subDays($i)->format('Y-m-d');
-            $seriesMap[$day] = [
-                'date' => $day,
-                'revenue' => 0.0,
-                'orders' => 0,
-            ];
-        }
-
-        foreach ($recentSeriesOrders as $entry) {
-            $dayKey = $entry->placed_at?->format('Y-m-d');
-            if ($dayKey === null || ! isset($seriesMap[$dayKey])) {
-                continue;
-            }
-            $seriesMap[$dayKey]['orders']++;
-            if ($entry->status !== OrderStatus::Cancelled) {
-                $seriesMap[$dayKey]['revenue'] = round($seriesMap[$dayKey]['revenue'] + (float) $entry->total, 2);
-            }
-        }
+        $revenueSeries = $metrics->buildDailySeries($recentSeriesOrders, $weekStart, $todayEnd);
 
         $topFoodsQuery = OrderItem::query()
             ->selectRaw('order_items.food_slug, order_items.food_name, MAX(order_items.emoji) as emoji, MAX(order_items.image_url) as image_url, SUM(order_items.quantity) as total_qty, SUM(order_items.line_total) as total_revenue')
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
-            ->where('orders.status', '!=', OrderStatus::Cancelled->value);
+            ->where('orders.status', '!=', OrderStatus::Cancelled->value)
+            ->where('orders.payment_status', '!=', PaymentStatus::Refunded->value);
 
         if ($shop !== null) {
             $topFoodsQuery->where('orders.restaurant_id', $shop->id);
@@ -101,6 +96,7 @@ class DashboardController extends Controller
 
         return ApiResponse::success(
             data: [
+                'timezone' => $tz,
                 'shop' => $shop !== null ? (new RestaurantResource($shop))->resolve($request) : null,
                 'restaurants' => [
                     'total' => Restaurant::query()->count(),
@@ -115,22 +111,26 @@ class DashboardController extends Controller
                     'popular' => (clone $shopFoods)->where('popular', true)->count(),
                 ],
                 'orders' => [
-                    'total' => (clone $orderBase)->count(),
-                    'pending' => (clone $orderBase)->where('status', OrderStatus::Pending->value)->count(),
-                    'active' => (clone $orderBase)->whereIn('status', [
-                        OrderStatus::Pending->value,
-                        OrderStatus::Confirmed->value,
-                        OrderStatus::Preparing->value,
-                        OrderStatus::Ready->value,
-                        OrderStatus::OutForDelivery->value,
-                    ])->count(),
-                    'delivered' => (clone $orderBase)->where('status', OrderStatus::Delivered->value)->count(),
-                    'cancelled' => (clone $orderBase)->where('status', OrderStatus::Cancelled->value)->count(),
-                    'revenue' => round((float) (clone $orderBase)->where('status', '!=', OrderStatus::Cancelled->value)->sum('total'), 2),
+                    'total' => $allOrderSummary['totalOrders'],
+                    'pending' => $allOrderSummary['pendingOrders'],
+                    'active' => $allOrderSummary['activeOrders'],
+                    'delivered' => $allOrderSummary['deliveredOrders'],
+                    'cancelled' => $allOrderSummary['cancelledOrders'],
+                    'refunded' => $allOrderSummary['refundedOrders'],
+                    'revenue' => $allOrderSummary['bookedRevenue'],
+                    'bookedRevenue' => $allOrderSummary['bookedRevenue'],
+                    'collectedRevenue' => $allOrderSummary['collectedRevenue'],
+                    'outstandingBalance' => $allOrderSummary['outstandingBalance'],
+                    'refundedAmount' => $allOrderSummary['refundedAmount'],
                 ],
                 'today' => [
-                    'orders' => (clone $todayOrdersQuery)->count(),
-                    'revenue' => round((float) (clone $todayOrdersQuery)->where('status', '!=', OrderStatus::Cancelled->value)->sum('total'), 2),
+                    'date' => $now->toDateString(),
+                    'orders' => $todaySummary['totalOrders'],
+                    'revenue' => $todaySummary['bookedRevenue'],
+                    'bookedRevenue' => $todaySummary['bookedRevenue'],
+                    'collectedRevenue' => $todaySummary['collectedRevenue'],
+                    'outstandingBalance' => $todaySummary['outstandingBalance'],
+                    'refundedAmount' => $todaySummary['refundedAmount'],
                     'onlineOrders' => (clone $todayOrdersQuery)->where('channel', OrderChannel::Storefront->value)->count(),
                     'posOrders' => (clone $todayOrdersQuery)->where('channel', OrderChannel::Pos->value)->count(),
                 ],
@@ -139,7 +139,7 @@ class DashboardController extends Controller
                     'storefront' => (clone $orderBase)->where('channel', OrderChannel::Storefront->value)->count(),
                     'pos' => (clone $orderBase)->where('channel', OrderChannel::Pos->value)->count(),
                 ],
-                'revenueSeries' => array_values($seriesMap),
+                'revenueSeries' => $revenueSeries,
                 'topFoods' => $topFoods,
                 'categories' => $menuCategoryCount,
                 'coupons' => Coupon::query()->active()->count(),

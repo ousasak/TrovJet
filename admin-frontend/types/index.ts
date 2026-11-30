@@ -12,6 +12,7 @@ export type AuthUser = {
   email: string;
   phone: string | null;
   role: UserRole;
+  restaurantId?: number | null;
   createdAt: string | null;
   ordersCount?: number;
   totalSpent?: number;
@@ -114,6 +115,7 @@ export type FoodOptionChoice = {
 export type FoodOptionGroup = {
   id: string;
   name: string;
+  required?: boolean;
   choices: FoodOptionChoice[];
 };
 
@@ -205,10 +207,15 @@ export type AdminOrder = {
   };
   paidAmount: number | null;
   changeAmount: number | null;
+  refundedAmount?: number | null;
+  outstandingBalance?: number;
   couponCode: string | null;
   fulfilment: "delivery" | "pickup";
   paymentMethod: PaymentMethod | string;
   paymentStatus: PaymentStatus | string;
+  paymentReference?: string | null;
+  paymentVerifiedAt?: string | null;
+  createdByUserId?: number | null;
   status: OrderStatus;
   address: Record<string, unknown> | null;
   specialInstructions: string;
@@ -223,7 +230,34 @@ export type AdminOrder = {
 export type RevenueSeriesPoint = {
   date: string;
   revenue: number;
+  bookedRevenue?: number;
+  collectedRevenue?: number;
   orders: number;
+};
+
+export type PosQuote = {
+  restaurantSlug: string;
+  fulfilment: "delivery" | "pickup";
+  couponCode: string | null;
+  exchangeRate: number;
+  summary: {
+    subtotal: number;
+    discount: number;
+    deliveryFee: number;
+    serviceFee: number;
+    total: number;
+  };
+};
+
+export type CouponValidationResult = {
+  code: string;
+  description: string | null;
+  discountType: "percent" | "fixed" | "free_delivery";
+  value: number;
+  minimumOrder: number;
+  maximumDiscount: number | null;
+  estimatedDiscount: number;
+  freeDelivery: boolean;
 };
 
 export type TopSellingProduct = {
@@ -255,11 +289,21 @@ export type AdminOverview = {
     active: number;
     delivered: number;
     cancelled: number;
+    refunded?: number;
     revenue: number;
+    bookedRevenue?: number;
+    collectedRevenue?: number;
+    outstandingBalance?: number;
+    refundedAmount?: number;
   };
   today: {
+    date?: string;
     orders: number;
     revenue: number;
+    bookedRevenue?: number;
+    collectedRevenue?: number;
+    outstandingBalance?: number;
+    refundedAmount?: number;
     onlineOrders: number;
     posOrders: number;
   };
@@ -292,7 +336,25 @@ export type AdminCoupon = {
   endsAt: string | null;
 };
 
+export type PeriodSummaryMetrics = {
+  totalOrders: number;
+  pendingOrders: number;
+  activeOrders: number;
+  deliveredOrders: number;
+  cancelledOrders: number;
+  refundedOrders: number;
+  grossSales: number;
+  discounts: number;
+  deliveryFees: number;
+  serviceFees: number;
+  bookedRevenue: number;
+  collectedRevenue: number;
+  outstandingBalance: number;
+  refundedAmount: number;
+};
+
 export type SalesReport = {
+  timezone?: string;
   range: {
     from: string;
     to: string;
@@ -301,21 +363,34 @@ export type SalesReport = {
     totalOrders: number;
     deliveredOrders: number;
     cancelledOrders: number;
+    refundedOrders?: number;
     grossSales: number;
     discounts: number;
     deliveryFees: number;
     serviceFees: number;
     netRevenue: number;
+    bookedRevenue?: number;
+    collectedRevenue?: number;
+    outstandingBalance?: number;
+    refundedAmount?: number;
     averageOrderValue: number;
   };
+  periods?: {
+    today: PeriodSummaryMetrics;
+    week: PeriodSummaryMetrics;
+    month: PeriodSummaryMetrics;
+  };
   byChannel: {
-    storefront: { orders: number; revenue: number };
-    pos: { orders: number; revenue: number };
+    storefront: { orders: number; revenue: number; bookedRevenue?: number; collectedRevenue?: number; outstandingBalance?: number };
+    pos: { orders: number; revenue: number; bookedRevenue?: number; collectedRevenue?: number; outstandingBalance?: number };
   };
   byPaymentMethod: Array<{
     method: string;
     orders: number;
     revenue: number;
+    bookedRevenue?: number;
+    collectedRevenue?: number;
+    outstandingBalance?: number;
   }>;
   dailySeries: RevenueSeriesPoint[];
   topProducts: TopSellingProduct[];

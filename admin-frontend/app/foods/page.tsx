@@ -21,7 +21,7 @@ import { cn, formatUsd, resolveMediaUrl } from "@/lib/utils";
 import type { AdminFood, MenuCategory } from "@/types";
 
 type DraftChoice = { name: string; price_delta: string };
-type DraftGroup = { name: string; choices: DraftChoice[] };
+type DraftGroup = { name: string; required: boolean; choices: DraftChoice[] };
 type DraftAddon = { name: string; price: string };
 
 export default function FoodsPage() {
@@ -104,7 +104,7 @@ export default function FoodsPage() {
           .filter((g) => g.name.trim() && g.choices.some((c) => c.name.trim()))
           .map((g) => ({
             name: g.name.trim(),
-            required: true,
+            required: g.required,
             choices: g.choices
               .filter((c) => c.name.trim())
               .map((c) => ({
@@ -217,6 +217,7 @@ export default function FoodsPage() {
     setOptionGroups(
       food.optionGroups.map((g) => ({
         name: g.name,
+        required: g.required ?? true,
         choices: g.choices.map((c) => ({
           name: c.name,
           price_delta: String(c.priceDelta),
@@ -630,7 +631,7 @@ export default function FoodsPage() {
                 onClick={() =>
                   setOptionGroups((prev) => [
                     ...prev,
-                    { name: "", choices: [{ name: "", price_delta: "0" }] },
+                    { name: "", required: true, choices: [{ name: "", price_delta: "0" }] },
                   ])
                 }
               >
@@ -656,6 +657,20 @@ export default function FoodsPage() {
                     }}
                     className="h-9 flex-1 rounded-lg border border-border bg-background px-3 text-xs outline-none focus:border-primary"
                   />
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted">
+                    <input
+                      type="checkbox"
+                      checked={group.required}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setOptionGroups((prev) =>
+                          prev.map((item, idx) => (idx === gIdx ? { ...item, required: checked } : item))
+                        );
+                      }}
+                      className="h-4 w-4 accent-[var(--primary)]"
+                    />
+                    <span>{t("pos.requiredOption")}</span>
+                  </label>
                   <Button
                     type="button"
                     size="sm"

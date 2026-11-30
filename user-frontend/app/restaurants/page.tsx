@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function RestaurantsPage() {
-  return <Marketplace mode="delivery" heading="All restaurants" />;
+  return <Marketplace mode="delivery" useLocalizedHeading="allRestaurants" />;
 }

@@ -16,7 +16,7 @@ class LoginController extends Controller
     public function store(LoginRequest $request, AuthService $authService): JsonResponse
     {
         $result = $authService->login(
-            email: $request->string('email')->toString(),
+            email: $request->credential(),
             password: $request->string('password')->toString(),
             deviceName: $request->string('device_name', 'api-client')->toString(),
         );

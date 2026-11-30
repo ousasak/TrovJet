@@ -1,19 +1,21 @@
 "use client";
 
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Minus, Plus, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { FoodPhoto } from "@/components/ui/food-photo";
 import { changeQuantity, removeLine } from "@/lib/cart";
-import { getRestaurant } from "@/lib/data";
+import { fetchRestaurant } from "@/lib/catalog-api";
 import { resolveFoodImage } from "@/lib/food-images";
 import { useT } from "@/lib/i18n";
 import { useMoney } from "@/lib/money";
-import { calculateSummary, lineTotal } from "@/lib/pricing";
+import { calculateEstimatedSummary, lineTotal } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { cartStore } from "@/lib/stores";
 import type { CartLine, PriceSummary } from "@/types";
 
 export function CartLineRow({ line }: { line: CartLine }) {
+  const t = useT();
   const money = useMoney();
   const details = [
     ...line.selections.map((selection) => selection.choiceName),
@@ -40,7 +42,7 @@ export function CartLineRow({ line }: { line: CartLine }) {
           <button
             type="button"
             onClick={() => (line.quantity === 1 ? removeLine(line.key) : changeQuantity(line.key, -1))}
-            aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name}`}
+            aria-label={line.quantity === 1 ? t("delete") : t("decreaseQty")}
             className="grid h-9 w-9 place-items-center rounded-full border border-border text-primary hover:border-primary"
           >
             {line.quantity === 1 ? <Trash2 className="h-4 w-4" aria-hidden /> : <Minus className="h-4 w-4" aria-hidden />}
@@ -49,7 +51,7 @@ export function CartLineRow({ line }: { line: CartLine }) {
           <button
             type="button"
             onClick={() => changeQuantity(line.key, 1)}
-            aria-label={`Increase ${line.name}`}
+            aria-label={t("increaseQty")}
             className="grid h-9 w-9 place-items-center rounded-full border border-border text-primary hover:border-primary"
           >
             <Plus className="h-4 w-4" aria-hidden />
@@ -77,7 +79,7 @@ export function SummaryRows({ summary }: { summary: PriceSummary }) {
       )}
       <div className="flex justify-between">
         <dt className="text-muted">{t("deliveryFee")}</dt>
-        <dd>{summary.deliveryFee === 0 ? "Free" : money(summary.deliveryFee)}</dd>
+        <dd>{summary.deliveryFee === 0 ? t("free") : money(summary.deliveryFee)}</dd>
       </div>
       <div className="flex justify-between">
         <dt className="text-muted">{t("serviceFee")}</dt>
@@ -95,9 +97,13 @@ export function CartPanel({ compact = false }: { compact?: boolean }) {
   const t = useT();
   const money = useMoney();
   const cart = useStore(cartStore);
-  const restaurant = cart.restaurantSlug ? getRestaurant(cart.restaurantSlug) : undefined;
-  const summary = calculateSummary(cart.lines, restaurant, "delivery");
-  const belowMinimum = restaurant && summary.subtotal < restaurant.minimumOrder;
+
+  const restaurantQuery = useQuery({
+    queryKey: ["restaurant-detail", cart.restaurantSlug ?? ""],
+    queryFn: () => fetchRestaurant(cart.restaurantSlug!).then((res) => res.data),
+    enabled: Boolean(cart.restaurantSlug) && cart.lines.length > 0,
+    staleTime: 30_000,
+  });
 
   if (!cart.lines.length) {
     return (
@@ -111,35 +117,68 @@ export function CartPanel({ compact = false }: { compact?: boolean }) {
     );
   }
 
+  const restaurant = restaurantQuery.data;
+  const summary = calculateEstimatedSummary(cart.lines, restaurant, "delivery");
+  const isOpenNow = restaurant ? (restaurant.currentlyOpen ?? restaurant.isOpen) : true;
+  const belowMinimum = Boolean(restaurant && summary.subtotal < restaurant.minimumOrder);
+
   return (
     <div>
-      {restaurant && (
+      {restaurant ? (
         <p className="text-sm text-muted">
-          From{" "}
+          {t("fromStore")}{" "}
           <Link href={`/restaurants/${restaurant.slug}`} className="font-semibold text-primary hover:underline">
             {restaurant.name}
           </Link>
         </p>
+      ) : restaurantQuery.isError ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-error">
+          <span>{t("apiLoadError")}</span>
+          <button
+            type="button"
+            onClick={() => void restaurantQuery.refetch()}
+            className="inline-flex items-center gap-1 font-semibold underline"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden /> {t("retry")}
+          </button>
+        </div>
+      ) : (
+        <p className="text-xs text-muted">{t("loadingData")}</p>
       )}
+
       <ul className={compact ? "max-h-[45vh] divide-y divide-border overflow-y-auto" : "divide-y divide-border"}>
         {cart.lines.map((line) => (
           <CartLineRow key={line.key} line={line} />
         ))}
       </ul>
+
       <div className="mt-2 border-t border-border pt-4">
         <SummaryRows summary={summary} />
       </div>
-      {belowMinimum && (
-        <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-warning">
-          {t("minimumOrder")}: {money(restaurant.minimumOrder)}. Add {money(restaurant.minimumOrder - summary.subtotal)} more to check out.
+
+      {!isOpenNow && restaurant && (
+        <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-error">
+          {t("closedBanner", { hours: restaurant.openingHours })}
         </p>
       )}
+
+      {belowMinimum && restaurant && (
+        <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-warning">
+          {t("minimumOrderAddMore", {
+            min: money(restaurant.minimumOrder),
+            remaining: money(restaurant.minimumOrder - summary.subtotal),
+          })}
+        </p>
+      )}
+
       <Link
         href="/checkout"
-        aria-disabled={belowMinimum}
-        onClick={(event) => belowMinimum && event.preventDefault()}
+        aria-disabled={belowMinimum || !isOpenNow}
+        onClick={(event) => (belowMinimum || !isOpenNow) && event.preventDefault()}
         className={`mt-4 flex h-12 w-full items-center justify-center rounded-full font-semibold ${
-          belowMinimum ? "cursor-not-allowed bg-border text-muted" : "bg-primary text-white hover:bg-primary-dark"
+          belowMinimum || !isOpenNow
+            ? "cursor-not-allowed bg-border text-muted"
+            : "bg-primary text-white hover:bg-primary-dark"
         }`}
       >
         {t("checkout")}

@@ -21,6 +21,8 @@ class ListRestaurantsRequest extends FormRequest
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1'],
             'kind' => ['nullable', 'string'],
+            'q' => ['nullable', 'string', 'max:255'],
+            'tag' => ['nullable', 'string', 'max:100'],
         ];
     }
 

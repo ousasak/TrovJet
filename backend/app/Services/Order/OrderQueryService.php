@@ -25,6 +25,12 @@ class OrderQueryService
         if ($actor !== null && $actor->role === UserRole::RestaurantOwner) {
             $restaurantIds = Restaurant::query()->where('owner_id', $actor->id)->pluck('id');
             $query->whereIn('restaurant_id', $restaurantIds);
+        } elseif ($actor !== null && $actor->role === UserRole::RestaurantStaff) {
+            if ($actor->restaurant_id === null) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->where('restaurant_id', $actor->restaurant_id);
+            }
         }
 
         if ($restaurantSlug = $request->input('restaurant_slug')) {
@@ -39,9 +45,11 @@ class OrderQueryService
             $query->where('channel', $channel->value);
         }
 
+        $tz = (string) config('app.timezone', 'Asia/Phnom_Penh');
+
         if (filled($request->input('date_from'))) {
             try {
-                $from = Carbon::parse((string) $request->input('date_from'))->startOfDay();
+                $from = Carbon::parse((string) $request->input('date_from'), $tz)->timezone($tz)->startOfDay();
                 $query->where('placed_at', '>=', $from);
             } catch (\Throwable) {
                 // Ignore malformed date filter gracefully
@@ -50,7 +58,7 @@ class OrderQueryService
 
         if (filled($request->input('date_to'))) {
             try {
-                $to = Carbon::parse((string) $request->input('date_to'))->endOfDay();
+                $to = Carbon::parse((string) $request->input('date_to'), $tz)->timezone($tz)->endOfDay();
                 $query->where('placed_at', '<=', $to);
             } catch (\Throwable) {
                 // Ignore malformed date filter gracefully

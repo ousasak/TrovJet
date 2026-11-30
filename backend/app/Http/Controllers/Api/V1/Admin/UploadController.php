@@ -19,12 +19,30 @@ class UploadController extends Controller
         }
 
         $validated = $request->validate([
-            'image' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,gif,svg,ico', 'max:4096'],
+            'image' => [
+                'required',
+                'file',
+                'image',
+                'mimes:jpg,jpeg,png,webp,gif',
+                'mimetypes:image/jpeg,image/png,image/webp,image/gif',
+                'max:4096',
+            ],
             'folder' => ['nullable', 'string', Rule::in(['foods', 'categories', 'shop', 'branding'])],
         ]);
 
+        $file = $request->file('image');
+        $realPath = $file?->getRealPath();
+
+        if ($file === null || $realPath === false || @getimagesize($realPath) === false) {
+            return ApiResponse::error(
+                message: 'Uploaded file is not a valid raster image.',
+                status: 422,
+                errors: ['image' => ['Uploaded file must be a valid JPG, PNG, WebP, or GIF image.']],
+            );
+        }
+
         $folder = (string) ($validated['folder'] ?? 'foods');
-        $path = Storage::disk('public')->putFile("uploads/{$folder}", $request->file('image'));
+        $path = Storage::disk('public')->putFile("uploads/{$folder}", $file);
 
         if ($path === false) {
             return ApiResponse::error(message: 'Failed to save uploaded file', status: 500);

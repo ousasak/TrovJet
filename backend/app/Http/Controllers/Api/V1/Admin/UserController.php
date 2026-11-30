@@ -79,6 +79,7 @@ class UserController extends Controller
             'email' => ['required', 'email', 'max:160', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'max:32'],
             'role' => ['required', 'string', Rule::enum(UserRole::class)],
+            'restaurant_id' => ['nullable', 'integer', 'exists:restaurants,id'],
             'password' => ['required', 'string', 'min:8', 'max:100'],
         ]);
 
@@ -87,6 +88,9 @@ class UserController extends Controller
             'email' => strtolower(trim($validated['email'])),
             'phone' => $validated['phone'] ?? null,
             'role' => $validated['role'],
+            'restaurant_id' => $validated['role'] === UserRole::RestaurantStaff->value
+                ? ($validated['restaurant_id'] ?? null)
+                : null,
             'email_verified_at' => now(),
             'password' => $validated['password'],
         ]);
@@ -111,6 +115,7 @@ class UserController extends Controller
             'name' => ['required', 'string', 'min:2', 'max:120'],
             'phone' => ['nullable', 'string', 'max:32'],
             'role' => ['required', 'string', Rule::enum(UserRole::class)],
+            'restaurant_id' => ['nullable', 'integer', 'exists:restaurants,id'],
             'password' => ['nullable', 'string', 'min:8', 'max:100'],
         ]);
 
@@ -126,6 +131,12 @@ class UserController extends Controller
             'phone' => $validated['phone'] ?? null,
             'role' => $validated['role'],
         ];
+
+        if ($validated['role'] !== UserRole::RestaurantStaff->value) {
+            $updates['restaurant_id'] = null;
+        } elseif (array_key_exists('restaurant_id', $validated)) {
+            $updates['restaurant_id'] = $validated['restaurant_id'];
+        }
 
         if (filled($validated['password'] ?? null)) {
             $updates['password'] = $validated['password'];

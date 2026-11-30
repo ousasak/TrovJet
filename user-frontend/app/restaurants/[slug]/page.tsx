@@ -1,23 +1,20 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { RestaurantView } from "@/components/menu/restaurant-view";
-import { getRestaurant, restaurants } from "@/lib/data";
+import { fetchRestaurantServer } from "@/lib/catalog-server";
+
+export const dynamic = "force-dynamic";
 
 type Props = {
   params: Promise<{ slug: string }>;
   searchParams: Promise<{ item?: string | string[] }>;
 };
 
-export function generateStaticParams() {
-  return restaurants.map((restaurant) => ({ slug: restaurant.slug }));
-}
-
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const restaurant = getRestaurant(slug);
-  if (!restaurant) return { title: "Not found" };
-  const title = `${restaurant.name} — order online`;
-  const description = `${restaurant.description} Rated ${restaurant.rating}/5 · delivery in about ${restaurant.deliveryMinutes} min in ${restaurant.city}.`;
+  const restaurant = await fetchRestaurantServer(slug);
+  if (!restaurant) return { title: slug };
+  const title = `${restaurant.name}`;
+  const description = `${restaurant.description} (${restaurant.rating.toFixed(1)}/5 · ${restaurant.deliveryMinutes} min · ${restaurant.city})`;
   return {
     title,
     description,
@@ -30,23 +27,42 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function RestaurantPage({ params, searchParams }: Props) {
   const { slug } = await params;
   const { item } = await searchParams;
-  const restaurant = getRestaurant(slug);
-  if (!restaurant) notFound();
+  const restaurant = await fetchRestaurantServer(slug);
 
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": restaurant.kind === "shop" ? "Store" : "Restaurant",
-    name: restaurant.name,
-    description: restaurant.description,
-    address: { "@type": "PostalAddress", streetAddress: restaurant.address, addressLocality: restaurant.city, addressCountry: "KH" },
-    aggregateRating: { "@type": "AggregateRating", ratingValue: restaurant.rating, reviewCount: restaurant.reviewCount },
-    openingHours: restaurant.openingHours,
-  };
+  const jsonLd = restaurant
+    ? {
+        "@context": "https://schema.org",
+        "@type": restaurant.kind === "shop" ? "Store" : "Restaurant",
+        name: restaurant.name,
+        description: restaurant.description,
+        address: {
+          "@type": "PostalAddress",
+          streetAddress: restaurant.address,
+          addressLocality: restaurant.city,
+          addressCountry: "KH",
+        },
+        aggregateRating: {
+          "@type": "AggregateRating",
+          ratingValue: restaurant.rating,
+          reviewCount: restaurant.reviewCount,
+        },
+        openingHours: restaurant.openingHours,
+      }
+    : null;
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <RestaurantView restaurant={restaurant} initialItemId={typeof item === "string" ? item : undefined} />
+      {jsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
+      )}
+      <RestaurantView
+        slug={slug}
+        initialRestaurant={restaurant}
+        initialItemId={typeof item === "string" ? item : undefined}
+      />
     </>
   );
 }

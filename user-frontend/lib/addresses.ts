@@ -1,37 +1,38 @@
-"use client";
-
 import type { AddressFormValues } from "@/components/address/address-form";
-import { addressesStore } from "@/lib/stores";
+import { api } from "@/lib/api";
 import type { Address } from "@/types";
 
-export function saveAddress(values: AddressFormValues, id?: string): Address {
-  const saved: Address = {
-    ...values,
-    id: id ?? crypto.randomUUID(),
-    latitude: null,
-    longitude: null,
-  };
-  addressesStore.set((list) => {
-    const isFirst = list.length === 0 || (list.length === 1 && list[0].id === id);
-    const makeDefault = saved.isDefault || isFirst;
-    const next = id ? list.map((item) => (item.id === id ? { ...saved, isDefault: makeDefault } : item)) : [...list, { ...saved, isDefault: makeDefault }];
-    return makeDefault ? next.map((item) => ({ ...item, isDefault: item.id === saved.id })) : next;
-  });
-  return saved;
+export async function fetchAddresses(): Promise<Address[]> {
+  const response = await api.get<Address[]>("/customer/addresses");
+  return response.data;
 }
 
-export function deleteAddress(id: string) {
-  addressesStore.set((list) => {
-    const next = list.filter((item) => item.id !== id);
-    if (next.length && !next.some((item) => item.isDefault)) next[0] = { ...next[0], isDefault: true };
-    return next;
-  });
+export async function createAddress(values: AddressFormValues): Promise<Address> {
+  const response = await api.post<Address>("/customer/addresses", values);
+  return response.data;
 }
 
-export function setDefaultAddress(id: string) {
-  addressesStore.set((list) => list.map((item) => ({ ...item, isDefault: item.id === id })));
+export async function updateAddress(id: string, values: Partial<AddressFormValues>): Promise<Address> {
+  const response = await api.patch<Address>(`/customer/addresses/${encodeURIComponent(id)}`, values);
+  return response.data;
 }
 
-export function formatAddress(address: Address) {
-  return [address.houseNumber, address.street, address.commune, address.district, address.city].filter(Boolean).join(", ");
+export async function deleteAddress(id: string): Promise<void> {
+  await api.delete<null>(`/customer/addresses/${encodeURIComponent(id)}`);
+}
+
+export async function setDefaultAddress(id: string): Promise<Address> {
+  return updateAddress(id, { isDefault: true });
+}
+
+export function formatAddress(address: Partial<Address>) {
+  return [
+    address.houseNumber,
+    address.street,
+    address.commune,
+    address.district,
+    address.city,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }

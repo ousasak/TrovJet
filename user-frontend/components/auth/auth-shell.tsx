@@ -1,15 +1,30 @@
-import type { ReactNode } from "react";
+"use client";
 
-export function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+import type { ReactNode } from "react";
+import { useT } from "@/lib/i18n";
+
+export function AuthShell({
+  mode,
+  children,
+}: {
+  mode: "login" | "register";
+  children: ReactNode;
+}) {
+  const t = useT();
+  const title = mode === "login" ? t("loginTitle") : t("registerTitle");
+  const subtitle = mode === "login" ? t("loginSubtitle") : t("registerSubtitle");
+
   return (
     <div className="mx-auto grid max-w-5xl gap-8 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:items-center">
       <div className="hidden overflow-hidden rounded-3xl bg-primary p-10 text-white lg:block">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-secondary">TrovJet</p>
-        <h2 className="mt-3 font-display text-3xl font-extrabold leading-tight">Cambodia&apos;s favourite food, any time of day.</h2>
+        <h2 className="mt-3 font-display text-3xl font-extrabold leading-tight">
+          {t("authPitchTitle")}
+        </h2>
         <ul className="mt-6 space-y-3 text-white/85">
-          <li>🍲 Hundreds of local dishes</li>
-          <li>🛒 Groceries and essentials</li>
-          <li>💵 Pay in USD or KHR</li>
+          <li>🍲 {t("authPitch1")}</li>
+          <li>🛵 {t("authPitch2")}</li>
+          <li>💵 {t("authPitch3")}</li>
         </ul>
         <div className="mt-10 flex gap-3 text-6xl" aria-hidden>
           <span>🍜</span>

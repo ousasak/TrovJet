@@ -1,16 +1,17 @@
 "use client";
 
-import { Bike, ChevronLeft, Clock, Heart, Info, MapPin, Search, ShoppingBag, Star, Tag } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Bike, ChevronLeft, Clock, Heart, Info, MapPin, RefreshCw, Search, ShoppingBag, Star, Tag } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CartPanel } from "@/components/cart/cart-panel";
 import { ItemModal } from "@/components/menu/item-modal";
+import { useStorefrontBootstrap } from "@/components/providers";
 import { FoodCard } from "@/components/restaurant/food-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Modal } from "@/components/ui/modal";
 import { VisualTile } from "@/components/ui/visual-tile";
-import { fetchRestaurant } from "@/lib/catalog-api";
-import { getCategory, getMenu, getMenuCategories } from "@/lib/data";
+import { fetchRestaurant, isNotFoundError, type RestaurantDetailPayload } from "@/lib/catalog-api";
 import { resolveRestaurantCover } from "@/lib/food-images";
 import { useLocale, useT } from "@/lib/i18n";
 import { useMoney } from "@/lib/money";
@@ -18,34 +19,57 @@ import { cartSubtotal } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { cartStore, favoritesStore, markRecentlyViewed, toggleFavorite } from "@/lib/stores";
 import { cn } from "@/lib/utils";
-import type { FoodItem, Restaurant } from "@/types";
+import type { FoodItem } from "@/types";
 
-export function RestaurantView({ restaurant, initialItemId }: { restaurant: Restaurant; initialItemId?: string }) {
+export function RestaurantView({
+  slug,
+  initialRestaurant,
+  initialItemId,
+}: {
+  slug: string;
+  initialRestaurant?: RestaurantDetailPayload | null;
+  initialItemId?: string;
+}) {
   const t = useT();
   const locale = useLocale();
   const money = useMoney();
+  const { findCategory } = useStorefrontBootstrap();
   const cart = useStore(cartStore);
   const favorites = useStore(favoritesStore);
-  const fallbackMenu = useMemo(() => getMenu(restaurant.slug), [restaurant.slug]);
-  const [menu, setMenu] = useState<FoodItem[]>(fallbackMenu);
-  const [coverImage, setCoverImage] = useState<string | undefined>(
-    () => resolveRestaurantCover(restaurant, fallbackMenu) ?? undefined
-  );
+
+  const restaurantQuery = useQuery({
+    queryKey: ["restaurant-detail", slug],
+    queryFn: () => fetchRestaurant(slug).then((res) => res.data),
+    initialData: initialRestaurant ?? undefined,
+    staleTime: 30_000,
+    retry: (count, error) => !isNotFoundError(error) && count < 1,
+  });
+
+  const restaurant = restaurantQuery.data;
+  const menu = useMemo(() => restaurant?.foods ?? [], [restaurant]);
   const categories = useMemo(() => {
-    const fromMenu = Array.from(new Set(menu.map((item) => item.category)));
-    return fromMenu.length ? fromMenu : getMenuCategories(restaurant.slug);
-  }, [menu, restaurant.slug]);
-  const [selected, setSelected] = useState<FoodItem | null>(
-    () => fallbackMenu.find((item) => item.id === initialItemId) ?? null
+    const fromApi = restaurant?.menuCategories ?? [];
+    if (fromApi.length > 0) return fromApi;
+    return Array.from(new Set(menu.map((item) => item.category)));
+  }, [restaurant, menu]);
+
+  const [selected, setSelected] = useState<FoodItem | null>(() =>
+    initialRestaurant?.foods.find((item) => item.id === initialItemId) ?? null
   );
   const [infoOpen, setInfoOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [activeCategory, setActiveCategory] = useState(categories[0] ?? "");
+  const [selectedCategory, setSelectedCategory] = useState("");
   const [headerOffset, setHeaderOffset] = useState(96);
 
+  const activeCategory = categories.includes(selectedCategory)
+    ? selectedCategory
+    : (categories[0] ?? "");
+
   useEffect(() => {
-    markRecentlyViewed(restaurant.slug);
-  }, [restaurant.slug]);
+    if (restaurant) {
+      markRecentlyViewed(restaurant.slug);
+    }
+  }, [restaurant]);
 
   useEffect(() => {
     const header = document.querySelector<HTMLElement>("[data-site-sticky]") ?? document.querySelector("header");
@@ -64,30 +88,6 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchRestaurant(restaurant.slug)
-      .then((response) => {
-        if (cancelled) return;
-        setMenu(response.data.foods);
-        setCoverImage((prev) => resolveRestaurantCover(response.data, response.data.foods) ?? prev);
-        if (initialItemId) {
-          const found = response.data.foods.find((item) => item.id === initialItemId);
-          if (found) setSelected(found);
-        }
-      })
-      .catch(() => {
-        /* keep local fallback menu + cover */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [restaurant.slug, initialItemId]);
-
-  useEffect(() => {
-    if (categories[0] && !categories.includes(activeCategory)) setActiveCategory(categories[0]);
-  }, [categories, activeCategory]);
-
-  useEffect(() => {
     const sections = categories
       .map((category) => document.getElementById(sectionId(category)))
       .filter((element): element is HTMLElement => Boolean(element));
@@ -95,7 +95,7 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
     const observer = new IntersectionObserver(
       (entries) => {
         const visible = entries.find((entry) => entry.isIntersecting);
-        if (visible) setActiveCategory(visible.target.getAttribute("data-category") ?? "");
+        if (visible) setSelectedCategory(visible.target.getAttribute("data-category") ?? "");
       },
       { rootMargin: `-${stickyReserve}px 0px -55% 0px` }
     );
@@ -103,6 +103,49 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
     return () => observer.disconnect();
   }, [categories, query, headerOffset]);
 
+  if (restaurantQuery.isLoading && !restaurant) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
+        <div className="h-56 animate-pulse rounded-3xl bg-border/60" />
+        <p className="mt-4 text-sm text-muted">{t("loadingRestaurants")}</p>
+      </div>
+    );
+  }
+
+  if (restaurantQuery.isError && !restaurant) {
+    if (isNotFoundError(restaurantQuery.error)) {
+      return (
+        <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
+          <EmptyState
+            emoji="🍽️"
+            title={t("restaurantNotFoundTitle")}
+            text={t("restaurantNotFoundText")}
+            actionLabel={t("browse")}
+            actionHref="/"
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
+        <EmptyState emoji="⚠️" title={t("apiLoadError")} text={restaurantQuery.error instanceof Error ? restaurantQuery.error.message : ""}>
+          <button
+            type="button"
+            onClick={() => void restaurantQuery.refetch()}
+            className="mt-6 inline-flex h-11 items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-white"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden /> {t("retry")}
+          </button>
+        </EmptyState>
+      </div>
+    );
+  }
+
+  if (!restaurant) return null;
+
+  const isOpenNow = restaurant.currentlyOpen ?? restaurant.isOpen;
+  const coverImage = resolveRestaurantCover(restaurant, menu) ?? undefined;
   const needle = query.trim().toLowerCase();
   const filteredMenu = needle
     ? menu.filter((item) => `${item.name} ${item.description}`.toLowerCase().includes(needle))
@@ -112,13 +155,13 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
   const cartIsHere = cart.restaurantSlug === restaurant.slug && cart.lines.length > 0;
   const cartCount = cartIsHere ? cart.lines.reduce((sum, line) => sum + line.quantity, 0) : 0;
   const tags = restaurant.tags
-    .map((tag) => getCategory(tag))
+    .map((tag) => findCategory(tag))
     .filter(Boolean)
     .map((category) => (locale === "km" ? category!.nameKm : category!.name));
 
   return (
     <div className="mx-auto max-w-7xl px-4 pb-28 sm:px-6 lg:pb-10">
-      <nav aria-label="Breadcrumb" className="py-4 text-sm">
+      <nav aria-label={t("allRestaurants")} className="py-4 text-sm">
         <Link href={restaurant.kind === "shop" ? "/shops" : "/"} className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">
           <ChevronLeft className="h-4 w-4" aria-hidden />
           {restaurant.kind === "shop" ? t("shops") : t("allRestaurants")}
@@ -134,13 +177,13 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
               imageUrl={coverImage}
               className="h-48 bg-white sm:h-64"
               emojiClassName="text-8xl"
-              label={`${restaurant.name} cover`}
+              label={restaurant.name}
             />
             <button
               type="button"
               onClick={() => toggleFavorite("restaurants", restaurant.slug)}
               aria-pressed={isFavorite}
-              aria-label={isFavorite ? "Remove from favourites" : "Save to favourites"}
+              aria-label={t("favorites")}
               className="absolute right-4 top-4 grid h-11 w-11 place-items-center rounded-full bg-white shadow"
             >
               <Heart className={cn("h-5 w-5", isFavorite ? "fill-primary text-primary" : "")} aria-hidden />
@@ -148,22 +191,29 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
           </div>
 
           <header className="mt-5">
-            <p className="text-sm text-muted">{"$".repeat(restaurant.priceLevel)} · {tags.join(" · ")}</p>
+            <p className="text-sm text-muted">
+              {"$".repeat(restaurant.priceLevel)}
+              {tags.length > 0 ? ` · ${tags.join(" · ")}` : ""}
+            </p>
             <h1 className="mt-1 font-display text-3xl font-extrabold tracking-tight sm:text-4xl">{restaurant.name}</h1>
             <p className="mt-2 max-w-2xl text-muted">{restaurant.description}</p>
             <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 font-semibold ring-1 ring-border">
                 <Star className="h-4 w-4 fill-secondary text-secondary" aria-hidden />
-                {restaurant.rating.toFixed(1)} <span className="font-normal text-muted">({restaurant.reviewCount.toLocaleString()} reviews)</span>
+                {restaurant.rating.toFixed(1)}{" "}
+                <span className="font-normal text-muted">
+                  ({restaurant.reviewCount.toLocaleString()} {t("reviewsLabel")})
+                </span>
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 ring-1 ring-border">
                 <Clock className="h-4 w-4 text-primary" aria-hidden /> {restaurant.deliveryMinutes} {t("min")}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 ring-1 ring-border">
-                <Bike className="h-4 w-4 text-primary" aria-hidden /> {money(restaurant.deliveryFee)}
+                <Bike className="h-4 w-4 text-primary" aria-hidden />{" "}
+                {restaurant.deliveryFee === 0 ? t("free") : money(restaurant.deliveryFee)}
               </span>
-              <span className={cn("rounded-full px-3 py-1.5 font-semibold", restaurant.isOpen ? "bg-green-50 text-success" : "bg-red-50 text-error")}>
-                {restaurant.isOpen ? t("openNow") : t("closed")}
+              <span className={cn("rounded-full px-3 py-1.5 font-semibold", isOpenNow ? "bg-green-50 text-success" : "bg-red-50 text-error")}>
+                {isOpenNow ? t("openNow") : t("closed")}
               </span>
               <button
                 type="button"
@@ -189,9 +239,9 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
                 )}
               </div>
             )}
-            {!restaurant.isOpen && (
+            {!isOpenNow && (
               <p className="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-error">
-                This {restaurant.kind} is closed right now ({restaurant.openingHours}). You can browse the menu, but ordering is paused.
+                {t("closedBanner", { hours: restaurant.openingHours })}
               </p>
             )}
           </header>
@@ -213,7 +263,7 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
                 />
               </label>
               {!needle && (
-                <nav aria-label="Menu categories" className="no-scrollbar flex min-w-0 flex-1 gap-1 overflow-x-auto">
+                <nav aria-label={t("products")} className="no-scrollbar flex min-w-0 flex-1 gap-1 overflow-x-auto">
                   {categories.map((category) => (
                     <a
                       key={category}
@@ -232,45 +282,53 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
             </div>
           </div>
 
-          {!needle && popular.length > 0 && (
-            <section className="mt-8" aria-labelledby="popular-items">
-              <h2 id="popular-items" className="font-display text-xl font-bold">
-                🔥 {t("popular")}
-              </h2>
-              <div className="no-scrollbar mt-4 flex gap-4 overflow-x-auto pb-2">
-                {popular.map((item) => (
-                  <FoodCard key={item.id} food={item} layout="tile" onSelect={setSelected} disabled={!restaurant.isOpen} />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {needle && filteredMenu.length === 0 && (
+          {menu.length === 0 ? (
             <div className="mt-8">
-              <EmptyState emoji="🔎" title="No items found" text={`Nothing on this menu matches “${query}”.`} />
+              <EmptyState emoji="🍽️" title={t("noItemsFound")} text={t("noItemsInMenu")} />
             </div>
-          )}
+          ) : (
+            <>
+              {!needle && popular.length > 0 && (
+                <section className="mt-8" aria-labelledby="popular-items">
+                  <h2 id="popular-items" className="font-display text-xl font-bold">
+                    🔥 {t("popular")}
+                  </h2>
+                  <div className="no-scrollbar mt-4 flex gap-4 overflow-x-auto pb-2">
+                    {popular.map((item) => (
+                      <FoodCard key={item.id} food={item} layout="tile" onSelect={setSelected} disabled={!isOpenNow} />
+                    ))}
+                  </div>
+                </section>
+              )}
 
-          {categories.map((category) => {
-            const items = filteredMenu.filter((item) => item.category === category);
-            if (!items.length) return null;
-            return (
-              <section
-                key={category}
-                id={sectionId(category)}
-                data-category={category}
-                className="mt-10"
-                style={{ scrollMarginTop: headerOffset + 88 }}
-              >
-                <h2 className="font-display text-xl font-bold">{category}</h2>
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  {items.map((item) => (
-                    <FoodCard key={item.id} food={item} onSelect={setSelected} disabled={!restaurant.isOpen} />
-                  ))}
+              {needle && filteredMenu.length === 0 && (
+                <div className="mt-8">
+                  <EmptyState emoji="🔎" title={t("noItemsFound")} text={t("noMenuMatches", { query })} />
                 </div>
-              </section>
-            );
-          })}
+              )}
+
+              {categories.map((category) => {
+                const items = filteredMenu.filter((item) => item.category === category);
+                if (!items.length) return null;
+                return (
+                  <section
+                    key={category}
+                    id={sectionId(category)}
+                    data-category={category}
+                    className="mt-10"
+                    style={{ scrollMarginTop: headerOffset + 88 }}
+                  >
+                    <h2 className="font-display text-xl font-bold">{category}</h2>
+                    <div className="mt-4 grid gap-4 md:grid-cols-2">
+                      {items.map((item) => (
+                        <FoodCard key={item.id} food={item} onSelect={setSelected} disabled={!isOpenNow} />
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
+            </>
+          )}
         </div>
 
         <aside className="hidden lg:block" aria-label={t("yourCart")}>
@@ -325,20 +383,20 @@ export function RestaurantView({ restaurant, initialItemId }: { restaurant: Rest
           <dl className="grid grid-cols-2 gap-3 rounded-2xl bg-background p-4">
             <div>
               <dt className="text-muted">{t("deliveryFee")}</dt>
-              <dd className="font-semibold">{money(restaurant.deliveryFee)}</dd>
+              <dd className="font-semibold">{restaurant.deliveryFee === 0 ? t("free") : money(restaurant.deliveryFee)}</dd>
             </div>
             <div>
               <dt className="text-muted">{t("minimumOrder")}</dt>
               <dd className="font-semibold">{money(restaurant.minimumOrder)}</dd>
             </div>
             <div>
-              <dt className="text-muted">Estimated time</dt>
+              <dt className="text-muted">{t("estimatedTime")}</dt>
               <dd className="font-semibold">
                 {restaurant.deliveryMinutes} {t("min")}
               </dd>
             </div>
             <div>
-              <dt className="text-muted">Pick-up discount</dt>
+              <dt className="text-muted">{t("pickupDiscountLabel")}</dt>
               <dd className="font-semibold">{restaurant.pickupDiscountPercent ? `${restaurant.pickupDiscountPercent}%` : "—"}</dd>
             </div>
           </dl>

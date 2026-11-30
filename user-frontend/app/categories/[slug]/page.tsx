@@ -1,28 +1,31 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Marketplace } from "@/components/marketplace/marketplace";
-import { cuisines, getCategory } from "@/lib/data";
+import { CategoryView } from "@/components/marketplace/category-view";
+import { fetchBootstrapServer } from "@/lib/catalog-server";
+
+export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ slug: string }> };
 
-export function generateStaticParams() {
-  return cuisines.map((cuisine) => ({ slug: cuisine.slug }));
-}
-
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const category = getCategory(slug);
-  if (!category) return { title: "Not found" };
+  const bootstrap = await fetchBootstrapServer();
+  const category = bootstrap
+    ? [...bootstrap.cuisines, ...bootstrap.shopTypes].find((c) => c.slug === slug)
+    : undefined;
+  if (bootstrap && !category) return { title: "Not found" };
   return {
-    title: `${category.name} food delivery`,
-    description: `Order ${category.name.toLowerCase()} from the best local restaurants in Cambodia.`,
+    title: category ? `${category.name}` : slug,
     alternates: { canonical: `/categories/${slug}` },
   };
 }
 
 export default async function CategoryPage({ params }: Props) {
   const { slug } = await params;
-  const category = cuisines.find((cuisine) => cuisine.slug === slug);
-  if (!category) notFound();
-  return <Marketplace mode="delivery" initialTags={[slug]} heading={`${category.emoji} ${category.name}`} />;
+  const bootstrap = await fetchBootstrapServer();
+  if (bootstrap) {
+    const exists = [...bootstrap.cuisines, ...bootstrap.shopTypes].some((c) => c.slug === slug);
+    if (!exists) notFound();
+  }
+  return <CategoryView slug={slug} />;
 }

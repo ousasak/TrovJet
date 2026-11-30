@@ -18,16 +18,21 @@ export function CartPage() {
         <h1 className="font-display text-3xl font-bold">{t("yourCart")}</h1>
         {cart.lines.length > 0 && (
           <button type="button" onClick={clearCart} className="text-sm font-semibold text-error hover:underline">
-            Clear cart
+            {t("clearCart")}
           </button>
         )}
       </div>
       {cart.lines.length ? (
         <div className="rounded-3xl border border-border bg-card p-5 sm:p-6">
           <CartPanel />
-          <Link href={`/restaurants/${cart.restaurantSlug}`} className="mt-3 block text-center text-sm font-semibold text-primary hover:underline">
-            + Add more items
-          </Link>
+          {cart.restaurantSlug && (
+            <Link
+              href={`/restaurants/${cart.restaurantSlug}`}
+              className="mt-3 block text-center text-sm font-semibold text-primary hover:underline"
+            >
+              {t("addMoreItems")}
+            </Link>
+          )}
         </div>
       ) : (
         <EmptyState emoji="🛍️" title={t("emptyCart")} text={t("emptyCartText")} actionLabel={t("browse")} actionHref="/" />
