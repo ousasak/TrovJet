@@ -1,0 +1,15 @@
+{
+  "users.title": "អតិថិជន និងអ្នកប្រើប្រាស់",
+  "users.subtitle": "គ្រប់គ្រងគណនីអតិថិជន បុគ្គលិកគិតលុយ ម្ចាស់ហាង និងអ្នកគ្រប់គ្រង។",
+  "users.add": "បន្ថែមអ្នកប្រើប្រាស់",
+  "users.edit": "កែសម្រួលអ្នកប្រើប្រាស់",
+  "users.searchPlaceholder": "ស្វែងរកឈ្មោះ អ៊ីមែល ឬលេខទូរស័ព្ទ...",
+  "users.empty": "រកមិនឃើញអ្នកប្រើប្រាស់ទេ។",
+  "users.colName": "ឈ្មោះ",
+  "users.colEmail": "អ៊ីមែល",
+  "users.colPhone": "លេខទូរស័ព្ទ",
+  "users.colRole": "តួនាទី",
+  "users.colOrders": "ការកុម្ម៉ង់",
+  "users.colSpent": "ចំណាយសរុប",
+  "users.passwordOptional": "ពាក្យសម្ងាត់ថ្មី"
+}

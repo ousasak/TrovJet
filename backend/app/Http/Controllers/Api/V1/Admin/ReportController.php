@@ -7,10 +7,14 @@ use App\Enums\Order\OrderChannel;
 use App\Enums\Order\OrderStatus;
 use App\Enums\Order\PaymentMethod;
 use App\Enums\Order\PaymentStatus;
+use App\Enums\Order\PaymentTransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Order\Order;
 use App\Models\Order\OrderItem;
+use App\Models\Order\OrderPayment;
+use App\Models\Order\RefundTransaction;
 use App\Services\Catalog\CurrentShopService;
+use App\Services\Inventory\InventoryReportingService;
 use App\Services\Order\RevenueMetricsService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -149,6 +153,42 @@ class ReportController extends Controller
             (clone $baseQuery)->whereBetween('placed_at', [$now->copy()->startOfMonth(), $now->copy()->endOfDay()])
         );
 
+        // Payment ledger reconciliation totals (matched directly against order_payments & refund_transactions)
+        $ledgerPayments = OrderPayment::query()
+            ->when($shop !== null, fn ($q) => $q->where('restaurant_id', $shop->id))
+            ->whereBetween('created_at', [$from, $to])
+            ->with('cashier:id,name')
+            ->get();
+
+        $settledTx = $ledgerPayments->filter(static fn (OrderPayment $p): bool => ($p->status instanceof PaymentTransactionStatus ? $p->status : PaymentTransactionStatus::from((string) $p->status))->isSettled());
+        $pendingTx = $ledgerPayments->filter(static fn (OrderPayment $p): bool => in_array($p->status instanceof PaymentTransactionStatus ? $p->status->value : (string) $p->status, ['PENDING', 'PROCESSING'], true));
+
+        $byCashier = [];
+        foreach ($settledTx->groupBy('cashier_user_id') as $cashierId => $txGroup) {
+            $first = $txGroup->first();
+            $byCashier[] = [
+                'cashierUserId' => $cashierId !== '' ? (int) $cashierId : null,
+                'cashierName' => $first?->cashier?->name ?? 'System / Online',
+                'transactions' => $txGroup->count(),
+                'collectedUsd' => round((float) $txGroup->sum('amount'), 2),
+                'refundedUsd' => round((float) $txGroup->sum('refunded_amount'), 2),
+            ];
+        }
+
+        $confirmedRefundsTotal = (float) RefundTransaction::query()
+            ->when($shop !== null, fn ($q) => $q->where('restaurant_id', $shop->id))
+            ->where('status', 'SUCCESS')
+            ->whereBetween('processed_at', [$from, $to])
+            ->sum('amount');
+
+        $profitability = $shop !== null && $request->user() !== null
+            ? app(InventoryReportingService::class)->getProfitReport($request->user(), [
+                'restaurant_slug' => $shop->slug,
+                'date_from' => $from->toDateString(),
+                'date_to' => $to->toDateString(),
+            ])
+            : null;
+
         return ApiResponse::success(
             data: [
                 'timezone' => $tz,
@@ -181,6 +221,15 @@ class ReportController extends Controller
                 'byPaymentMethod' => $byPaymentMethod,
                 'dailySeries' => $dailySeries,
                 'topProducts' => $topProducts,
+                'paymentsLedger' => [
+                    'settledTransactionsCount' => $settledTx->count(),
+                    'settledTotalUsd' => round((float) $settledTx->sum('amount'), 2),
+                    'pendingTransactionsCount' => $pendingTx->count(),
+                    'pendingTotalUsd' => round((float) $pendingTx->sum('amount'), 2),
+                    'confirmedRefundsUsd' => round($confirmedRefundsTotal, 2),
+                    'byCashier' => $byCashier,
+                ],
+                'profitability' => $profitability,
             ],
             message: 'Sales report loaded',
         );

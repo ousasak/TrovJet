@@ -26,6 +26,7 @@ class LoginController extends Controller
                 'user' => new UserResource($result['user']),
                 'token' => $result['token'],
                 'tokenType' => 'Bearer',
+                'expiresAt' => $result['expiresAt']->toIso8601String(),
             ],
             message: 'Logged in successfully',
         );

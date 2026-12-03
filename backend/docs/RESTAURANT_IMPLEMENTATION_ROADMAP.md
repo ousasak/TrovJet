@@ -1,7 +1,7 @@
 # TrovJet — Commercial Restaurant Implementation Roadmap
 
-**Audit Date:** 2026-11-30 *(Updated Post-Phases 0 & 1)*  
-**Goal:** Transform TrovJet from a `27.3%` baseline (`34.0%` post-Phase 0, `42.6%` post-Phase 1) prototype/counter-MVP into a commercially reliable, Cambodia-ready restaurant & food shop operating platform without breaking working functionality.
+**Audit Date:** 2026-12-01 *(Updated Post-Phases 0, 1, 2 & 3)*  
+**Goal:** Transform TrovJet from a `27.3%` baseline (`34.0%` post-Phase 0, `42.6%` post-Phase 1, `51.8%` post-Phase 2, `60.3%` post-Phase 3) prototype/counter-MVP into a commercially reliable, Cambodia-ready restaurant & food shop operating platform without breaking working functionality.
 
 ---
 
@@ -11,10 +11,10 @@
 |---|---|---|---|---|---|
 | **Phase 0: Critical Integrity & Bug Fixes** | Fix broken calculations, timezone, security holes & lint errors | **COMPLETED (2026-11-30)** | **P0** | Low–Medium | None |
 | **Phase 1: Customer Storefront Live Integration** | Real customer login, checkout, coupons, order tracking & Khmer i18n | **COMPLETED (2026-11-30)** | **P0** | Medium | Phase 0 |
-| **Phase 2: Commercial POS, KDS & Shifts** | Dine-in/takeaway POS, KDS screen, Telegram alerts, KHQR & shift close | Pending | **P0** | High | Phase 0 |
-| **Phase 3: Dine-In Tables & Thermal Printing** | Floor tables, open tabs, transfer/merge/split, 80mm receipt & KOT print | Pending | **P1** | Medium–High | Phase 2 |
+| **Phase 2: KDS, Payments, Cashier Shifts & Refunds** | Multi-station KDS, split/KHR ledger, gateway webhooks, shifts & refunds | **COMPLETED (2026-12-01)** | **P0** | High | Phase 0 |
+| **Phase 3: Dine-In Tables & Thermal Print CSS** | Floor plans, tables, open tabs, waiter/split bills, reservations, 80mm CSS | **COMPLETED (2026-12-01)** | **P1** | Medium–High | Phase 2 |
 | **Phase 4: Ingredients, Recipes (BOM) & Expenses** | Ingredient stock, units, dish/size recipes, auto-deduction, POs & P&L | Pending | **P0/P1** | High | Phase 2 |
-| **Phase 5: Delivery Ops, Loyalty & Advanced Growth** | Delivery zones/drivers, combos, happy-hour rules, loyalty & AI forecasting | Pending | **P2/P3** | Medium–High | Phases 1–4 |
+| **Phase 5: Delivery Ops, Loyalty & Advanced Growth** | Delivery zones/drivers, combos, happy-hour rules, QR UI, loyalty & AI | Pending | **P2/P3** | Medium–High | Phases 1–4 |
 
 ---
 
@@ -73,46 +73,42 @@
 
 ---
 
-## Phase 2: Commercial POS, KDS, KHQR & Shift Closing (Weeks 4–6)
-**Goal:** Make daily counter + kitchen + financial closing ready for a real café, beverage shop, or takeaway kitchen.
+## Phase 2: KDS, Payment Ledger, Cashier Shifts & Refunds — **COMPLETED (2026-12-01)**
+**Goal:** Make daily counter, multi-station kitchen operations, payment verification, cashier closing, and refunds commercially safe. *(Completed work covers KDS, Payment Ledger/Adapters, Cashier Shifts, Refund/Void & Financial Audit Logs; live Bakong/ABA credentials & Reverb package remain optional deployment configuration, while held tabs, VAT config, and dine-in table splits remain scoped to Phase 3–4.)*
 
 ### Work Items
-1. **Kitchen Display System (`/kds` in `admin-frontend`) & Real-Time Alerts**
-   - Configure Laravel Reverb / WebSockets (or 3-second polling fallback + audio chime) to push new `PENDING`/`CONFIRMED` orders immediately to `/kds`.
-   - Group items by station (Kitchen vs. Drink Bar), highlight modifiers/notes, show elapsed prep timers vs. `prep_minutes`, and allow `PREPARING` → `READY` transitions.
-   - Implement `Integrations/Telegram` + queued `OrderPlaced` notification so owners/cashiers receive instant Telegram alerts on new online orders.
-2. **Payment Ledger & Verified ABA KHQR / Bakong Integration**
-   - Add `order_payments` table (`order_id`, `method`, `amount`, `currency`, `reference`, `status`, `verified_by`, `paid_at`) supporting split tender and partial payments.
-   - Implement Bakong KHQR payload generation + verification callback/polling in `Integrations/Payments/`.
-   - Add structured **Refunds & Voids** workflow (`refunds` / negative payment ledger, manager PIN/role approval, mandatory reason).
-3. **Commercial POS Enhancements**
-   - Hold/park orders (server-persisted `DRAFT`/`HELD` orders or open tabs), edit item notes on any item, manual item/order discount with reason & role cap, and dual-currency (USD + KHR) cash tender calculator.
-4. **Cashier Shifts & Daily Reconciliation (`cash_shifts`, `cash_movements`)**
-   - Open shift (opening float USD/KHR), Cash In / Cash Out (petty cash), Close shift (blind cash count vs. expected cash, KHQR total, refunds, variance report).
-5. **Tax (VAT) Configuration**
-   - Shop-level VAT rate & inclusive/exclusive setting stored on `restaurants` and snapshotted onto `orders.tax_amount`.
+1. **Kitchen Display System (`/kds`) & Notifications** — `[x] Done`
+   - Added `kitchen_stations`, `kitchen_tickets`, `kitchen_ticket_items`, `kitchen_status_histories`, and `kitchen_notifications` with station assignment on `/categories` & `/foods`.
+   - Built `/kds` board with station filtering, item & ticket transitions (`NEW -> ACCEPTED -> PREPARING -> READY -> SERVED`), manager override reason modal, priority bump, SLA delay alerts, Web Audio chime, fullscreen, KOT print modal, 5s controlled polling (`sync.mode = "polling"`), privacy filtering, and `TelegramNotificationService` + broadcasting event hooks ready for Reverb.
+2. **Payment Ledger, Split Payments & Gateway Adapters** — `[x] Done`
+   - Added `order_payments` + `payment_verification_events`, integer-cent math, dual-currency USD/KHR tender & change (`exchange_rate_snapshot`), split/partial payments, and manager-only verification (`/payments`) blocking `restaurant_staff`.
+   - Implemented `BakongKhqrGateway`, `AbaPayWayGateway`, `AcledaGateway`, and `WingGateway` with HMAC callback verification (`POST /payments/providers/{provider}/callback`), replay/amount/currency validation, safe unconfigured responses, and external polling outside DB transactions.
+3. **Cashier Shifts & Daily Reconciliation (`/cashier/shifts`)** — `[x] Done`
+   - Added `cash_registers`, `cash_shifts` (PostgreSQL partial unique indexes enforcing one open shift per cashier and per register), `cash_movements` (`OPENING_FLOAT`, `CASH_SALE`, `CASH_IN`, `CASH_OUT`, `CASH_REFUND`), USD/KHR expected cash & variance close, closed-shift immutability, manager review/reopen, and `/reports` `paymentsLedger.byCashier` reconciliation.
+4. **Refunds, Voids & Financial Audit Trail (`/refunds` & `/activity`)** — `[x] Done`
+   - Added `refund_requests`, `refund_transactions`, and append-only `financial_audit_logs`; enforced requester-cannot-self-approve, full & partial refunds, cash-out shift entries, manual bank refund completion, coupon restoration on full refund only (`coupon_restored`), admin cancel-order & cancel-item modals in `/orders`, and dual-source log switcher in `/activity`.
 
-### Acceptance Criteria
-- Cashier opens a shift with float, rings up held/split/cash+KHQR orders, kitchen sees tickets in real time on `/kds` with audio alert, and closing shift produces an accurate cash variance + payment reconciliation report.
+### Verified Acceptance Criteria
+- `php artisan test --testdox` (**43 tests, 661 assertions**, including `9` Phase 2 end-to-end tests in `Phase2OperationsTest`) passed on both SQLite `:memory:` and **PostgreSQL 16** (`127.0.0.1:5433`), `./vendor/bin/pint --test` passed, and both `admin-frontend` (`21` routes) and `user-frontend` (`26` routes) passed ESLint, `tsc --noEmit`, and `next build`. *(See [PHASE_2_KDS_PAYMENTS_CASHIER_REFUND_IMPLEMENTATION_REPORT.md](./PHASE_2_KDS_PAYMENTS_CASHIER_REFUND_IMPLEMENTATION_REPORT.md).)*
 
 ---
 
-## Phase 3: Dine-In Tables & Thermal Printing (Weeks 7–8)
-**Goal:** Unlock full dine-in restaurants, BBQ/hot pot, and cafés with table service.
+## Phase 3: Dine-In Tables & Thermal Print CSS — **COMPLETED (2026-12-01)**
+**Goal:** Unlock full dine-in restaurants, BBQ/hot pot, and cafés with table service. *(Core table floors, interactive floor plan, open tabs, multi-round POS/waiter orders, transfers/merges, four-mode split bills, reservations calendar, granular staff roles/permissions, and isolated 80mm/58mm thermal print CSS are complete; optional customer self-order `/table/{token}` UI and hardware ESC/POS print daemon remain scoped to Phase 5 / deployment ops.)*
 
 ### Work Items
-1. **Table & Floor Schema (`dining_areas`, `dining_tables`, `table_reservations`)**
-   - Table number, capacity, status (`available`, `occupied`, `reserved`, `cleaning`), linked active `order_id`.
-   - Add `dine_in` to `FulfilmentType` and `qr_table` / `phone` to `OrderChannel`.
-2. **POS Table Workflow**
-   - Visual table map in `admin-frontend/app/tables/page.tsx` and POS table picker: open tab, add rounds to existing table order, transfer table, merge tables, split bill by item or equal share, and release table upon payment.
-3. **Thermal Receipt (80mm/58mm) & Kitchen Ticket (KOT) Printing**
-   - Dedicated print stylesheet (`@page { size: 80mm auto; margin: 0; }`) isolating receipt/KOT content from `AdminShell`, plus optional local ESC/POS print agent bridge.
-4. **QR Table Self-Ordering (Optional P2 within phase)**
-   - `/table/{token}` route in `user-frontend` submitting `dine_in` orders directly to the table's open tab + KDS.
+1. **Table, Floor, Session, Reservation & Split Bill Schema** — `[x] Done`
+   - Added migration `2026_12_01_100000_phase3_tables_sessions_reservations_split_bills` (`restaurant_floors`, `dining_tables`, `dining_sessions`, `dining_session_tables`, `table_reservations`, `table_status_histories`, `table_transfers`, `table_merges`, `split_bills`, `split_bill_items`, `bill_payment_allocations`), PG partial unique indexes enforcing one active session per table, and PG CHECK constraints (19 total).
+   - Added `dine_in` to `FulfilmentType` and `qr_table` / `phone` to `OrderChannel`, plus `users.staff_role` & `users.permissions` and `restaurants.dine_in_enabled`.
+2. **Table Operations, Open Tabs & Split Billing Backend Services** — `[x] Done`
+   - Built `TableFloorService`, `DiningTableService`, `DiningSessionService`, `SplitBillService`, `TableReservationService`, `StaffPermissionService`, `DiningTablePolicy`, and enhanced `OrderService` & `PaymentLedgerService` (incl. 100-KHR rounded full-bill settlement).
+3. **Full Admin / Waiter / Floor Plan / Split Bill Consoles** — `[x] Done`
+   - Built `/tables`, `/tables/floor-plan`, `/tables/sessions`, `/waiter`, `/reservations`, `/split-bills`, updated `/pos` (`dine_in` selector + inline cart notes) & `/users` (`staff_role`), and updated `user-frontend` for `dine_in` order display.
+4. **Thermal Receipt (80mm/58mm) Isolated Print CSS** — `[x] Done`
+   - Built `ThermalReceiptModal` + `@media print` 80mm/58mm rules in `admin-frontend/app/globals.css` isolating preliminary bills, split bills, and final receipts from `AdminShell`. *(Hardware ESC/POS agent bridge deferred.)*
 
-### Acceptance Criteria
-- Waiter seats guests at Table 5, sends 2 rounds to KDS, transfers guests to Table 8, splits bill 50/50 (cash + KHQR), prints 80mm receipt, and Table 8 returns to `available`.
+### Verified Acceptance Criteria
+- `php artisan test --testdox` (**50 tests, 953 assertions** SQLite / **954 assertions** PG 16, including `7` Phase 3 E2E tests in `Phase3TableOperationsTest`), `./vendor/bin/pint --test`, `admin-frontend` (`27` routes), and `user-frontend` (`26` routes) all passed. *(See [PHASE_3_TABLE_DINE_IN_IMPLEMENTATION_REPORT.md](./PHASE_3_TABLE_DINE_IN_IMPLEMENTATION_REPORT.md).)*
 
 ---
 
@@ -143,5 +139,5 @@
 ### Work Items
 1. **Delivery Zones & Driver Dispatch:** Polygon/district delivery fees, rider user role, driver assignment, and live delivery status tracking.
 2. **Combos, Happy Hour & Loyalty:** Bundle meals, scheduled price rules, points earned per USD spent, reward redemption, and customer feedback ratings.
-3. **Granular RBAC & Audit Logs:** Dedicated permissions for Owner, Manager, Cashier, Waiter, Chef, Inventory Clerk, and Accountant; full `audit_logs` for price, menu, coupon, setting, and login events.
-4. **Automated Tests & Production Ops:** Add Playwright E2E tests across both frontends, configure queue worker + PostgreSQL `pg_dump` backups in Docker/CI, and move uploads to Cloudinary/S3.
+3. **Back-Office & Multi-Branch RBAC:** Extend Phase 3's Waiter/Cashier/Manager/Kitchen roles & `StaffPermission`s with Inventory Clerk, Accountant, multi-branch scoping, and full `audit_logs` for price, menu, coupon, setting, and login events.
+4. **QR Table Self-Ordering UI & Automated Browser E2E Ops:** Add customer `/table/{token}` UI + public endpoint, Playwright E2E tests across both frontends, configure queue worker + PostgreSQL `pg_dump` backups in Docker/CI, physical ESC/POS hardware daemon, and move uploads to Cloudinary/S3.

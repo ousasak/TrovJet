@@ -40,17 +40,39 @@ final class ApiResponse
         string $message,
         int $status = 422,
         ?array $errors = null,
+        ?string $code = null,
+        ?string $errorId = null,
     ): JsonResponse {
         $payload = [
             'success' => false,
+            'code' => $code ?? self::defaultErrorCode($status),
             'message' => $message,
         ];
+
+        if ($errorId !== null) {
+            $payload['error_id'] = $errorId;
+        }
 
         if ($errors !== null) {
             $payload['errors'] = $errors;
         }
 
         return response()->json($payload, $status);
+    }
+
+    private static function defaultErrorCode(int $status): string
+    {
+        return match ($status) {
+            400 => 'ERR_BAD_REQUEST',
+            401 => 'ERR_UNAUTHENTICATED',
+            403 => 'ERR_FORBIDDEN',
+            404 => 'ERR_NOT_FOUND',
+            405 => 'ERR_METHOD_NOT_ALLOWED',
+            409 => 'ERR_CONFLICT',
+            422 => 'ERR_VALIDATION',
+            429 => 'ERR_TOO_MANY_REQUESTS',
+            default => $status >= 500 ? 'ERR_INTERNAL_SERVER' : "ERR_HTTP_{$status}",
+        };
     }
 
     /**

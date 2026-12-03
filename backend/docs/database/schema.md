@@ -24,3 +24,24 @@
 - `orders` (`order_number`, `restaurant_id`, `user_id`, `coupon_id`, `channel`, `fulfilment`, `payment_method`, `payment_status`, `status`, `subtotal`, `discount`, `delivery_fee`, `service_fee`, `total`, `delivery_address`, `placed_at`)
 - `order_items` (`order_id`, `food_id`, `food_slug`, `food_name`, `unit_price`, `quantity`, `line_total`, `selections`, `addons`, `note`)
 - `order_status_histories` (`order_id`, `status`, `changed_by_user_id`, `note`, `occurred_at`)
+
+---
+
+## Phase 4 Tables (`2026_12_01_200000_phase4_inventory_recipes_purchasing_expenses.php`)
+
+- **Extensions**: `restaurants` (+`allow_negative_stock`, `block_order_on_insufficient_stock`, `auto_deduct_on_order`, `stock_deduction_event`, `tax_rate_percent`), `foods` (+`is_combo`).
+- **Units & Categories**: `measurement_units`, `unit_conversions`, `ingredient_categories`, `inventory_locations`.
+- **Ingredients & Ledger**: `ingredients`, `ingredient_conversions`, `ingredient_cost_histories`, `inventory_balances`, `inventory_batches`, `inventory_transactions`, `inventory_reservations`.
+- **Suppliers & Purchasing**: `suppliers`, `supplier_ingredients`, `purchase_orders`, `purchase_order_items`, `goods_receipts`, `goods_receipt_items`.
+- **Recipes & COGS Snapshots**: `recipes`, `recipe_items`, `recipe_versions`, `recipe_modifiers`, `food_combo_items`, `order_item_cost_snapshots`.
+- **Inventory Operations**: `inventory_wastes`, `inventory_adjustments`, `stock_counts`, `stock_count_items`, `stock_transfers`, `stock_transfer_items`.
+- **Operating Expenses**: `expense_categories`, `expenses`.
+
+---
+
+## Phase 5 Tables (`2026_12_02_100000_phase5_delivery_loyalty_promotions_analytics.php`)
+
+- **Extensions**: `restaurants`, `foods`, and `orders` extended with delivery zone/ETA, loyalty & promotion configuration flags, and discount breakdown snapshots.
+- **Delivery & Driver Operations**: `delivery_zones`, `driver_profiles`, `deliveries`, `delivery_assignments`, `delivery_status_histories`, `delivery_driver_locations`, `delivery_proofs`, `delivery_cod_collections`.
+- **Loyalty & Rewards**: `loyalty_programs`, `loyalty_tiers`, `customer_loyalty_accounts`, `loyalty_rewards`, `loyalty_redemptions`, `loyalty_transactions`.
+- **Promotions & Campaign Tracking**: `promotions`, `promotion_usages`.

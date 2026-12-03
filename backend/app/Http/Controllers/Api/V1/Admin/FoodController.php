@@ -12,6 +12,7 @@ use App\Models\Catalog\FoodOptionChoice;
 use App\Models\Catalog\FoodOptionGroup;
 use App\Models\Catalog\MenuCategory;
 use App\Models\Catalog\Restaurant;
+use App\Models\Kds\KitchenStation;
 use App\Services\Catalog\CurrentShopService;
 use App\Support\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
@@ -35,7 +36,7 @@ class FoodController extends Controller
 
         $query = Food::query()
             ->where('restaurant_id', $shop->id)
-            ->with(['restaurant', 'menuCategory', 'optionGroups.choices', 'addons'])
+            ->with(['restaurant', 'menuCategory', 'kitchenStation', 'optionGroups.choices', 'addons'])
             ->orderByDesc('popular')
             ->orderBy('position')
             ->orderBy('id');
@@ -105,6 +106,7 @@ class FoodController extends Controller
         $shop = $currentShop->resolveForAdmin();
         $validated = $request->validated();
         $this->ensureCategoryBelongsToShop($shop, (int) $validated['menu_category_id']);
+        $this->ensureStationBelongsToShop($shop, $validated['kitchen_station_id'] ?? null);
 
         $food = DB::transaction(function () use ($shop, $validated): Food {
             $slug = $this->generateUniqueSlug($shop, (string) $validated['name']);
@@ -113,6 +115,7 @@ class FoodController extends Controller
             $food = Food::query()->create([
                 'restaurant_id' => $shop->id,
                 'menu_category_id' => (int) $validated['menu_category_id'],
+                'kitchen_station_id' => $validated['kitchen_station_id'] ?? null,
                 'slug' => $slug,
                 'sku' => filled($validated['sku'] ?? null) ? strtoupper(trim((string) $validated['sku'])) : null,
                 'name' => trim((string) $validated['name']),
@@ -125,13 +128,14 @@ class FoodController extends Controller
                 'image_url' => $validated['image_url'] ?? null,
                 'popular' => (bool) ($validated['popular'] ?? false),
                 'available' => (bool) ($validated['available'] ?? true),
+                'is_combo' => (bool) ($validated['is_combo'] ?? false),
                 'prep_minutes' => (int) ($validated['prep_minutes'] ?? 15),
                 'position' => (int) $nextPosition,
             ]);
 
             $this->syncRelations($food, $validated);
 
-            return $food->load(['restaurant', 'menuCategory', 'optionGroups.choices', 'addons']);
+            return $food->load(['restaurant', 'menuCategory', 'kitchenStation', 'optionGroups.choices', 'addons']);
         });
 
         return ApiResponse::success(
@@ -151,10 +155,12 @@ class FoodController extends Controller
 
         $validated = $request->validated();
         $this->ensureCategoryBelongsToShop($shop, (int) $validated['menu_category_id']);
+        $this->ensureStationBelongsToShop($shop, $validated['kitchen_station_id'] ?? null);
 
         $updated = DB::transaction(function () use ($food, $validated): Food {
             $food->update([
                 'menu_category_id' => (int) $validated['menu_category_id'],
+                'kitchen_station_id' => array_key_exists('kitchen_station_id', $validated) ? $validated['kitchen_station_id'] : $food->kitchen_station_id,
                 'sku' => filled($validated['sku'] ?? null) ? strtoupper(trim((string) $validated['sku'])) : null,
                 'name' => trim((string) $validated['name']),
                 'description' => $validated['description'] ?? null,
@@ -166,6 +172,7 @@ class FoodController extends Controller
                 'image_url' => array_key_exists('image_url', $validated) ? $validated['image_url'] : $food->image_url,
                 'popular' => array_key_exists('popular', $validated) ? (bool) $validated['popular'] : $food->popular,
                 'available' => array_key_exists('available', $validated) ? (bool) $validated['available'] : $food->available,
+                'is_combo' => array_key_exists('is_combo', $validated) ? (bool) $validated['is_combo'] : ($food->is_combo ?? false),
                 'prep_minutes' => isset($validated['prep_minutes']) ? (int) $validated['prep_minutes'] : $food->prep_minutes,
                 'position' => isset($validated['position']) ? (int) $validated['position'] : $food->position,
             ]);
@@ -174,7 +181,7 @@ class FoodController extends Controller
                 $this->syncRelations($food, $validated);
             }
 
-            return $food->refresh()->load(['restaurant', 'menuCategory', 'optionGroups.choices', 'addons']);
+            return $food->refresh()->load(['restaurant', 'menuCategory', 'kitchenStation', 'optionGroups.choices', 'addons']);
         });
 
         return ApiResponse::success(
@@ -266,6 +273,24 @@ class FoodController extends Controller
         if (! $exists) {
             throw ValidationException::withMessages([
                 'menu_category_id' => ['Selected category does not belong to the primary shop.'],
+            ]);
+        }
+    }
+
+    private function ensureStationBelongsToShop(Restaurant $shop, mixed $stationId): void
+    {
+        if ($stationId === null || $stationId === '') {
+            return;
+        }
+
+        $exists = KitchenStation::query()
+            ->where('id', (int) $stationId)
+            ->where('restaurant_id', $shop->id)
+            ->exists();
+
+        if (! $exists) {
+            throw ValidationException::withMessages([
+                'kitchen_station_id' => ['Selected kitchen station does not belong to the primary shop.'],
             ]);
         }
     }

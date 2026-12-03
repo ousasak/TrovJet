@@ -34,7 +34,7 @@ class SingleShopAdminApiTest extends TestCase
             ->getJson('/api/v1/admin/overview')
             ->assertOk()
             ->assertJsonPath('data.shop.slug', 'sovann-khmer-kitchen')
-            ->assertJsonPath('data.foods.total', 12)
+            ->assertJsonPath('data.foods.total', 13)
             ->assertJsonPath('data.categories', 4)
             ->assertJsonPath('data.orders.total', 3);
 

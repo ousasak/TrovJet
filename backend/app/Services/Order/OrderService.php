@@ -4,22 +4,45 @@ namespace App\Services\Order;
 
 use App\Enums\Auth\UserRole;
 use App\Enums\Catalog\RestaurantStatus;
+use App\Enums\Order\CashShiftStatus;
 use App\Enums\Order\FulfilmentType;
 use App\Enums\Order\OrderChannel;
 use App\Enums\Order\OrderStatus;
 use App\Enums\Order\PaymentMethod;
 use App\Enums\Order\PaymentStatus;
+use App\Enums\Order\PaymentTransactionStatus;
+use App\Enums\Table\DiningSessionStatus;
+use App\Enums\Table\ReservationStatus;
+use App\Enums\Table\TableStatus;
+use App\Events\Order\OrderPlaced;
+use App\Events\Table\DiningSessionUpdated;
+use App\Events\Table\TableStateUpdated;
 use App\Models\Auth\User;
 use App\Models\Catalog\Coupon;
 use App\Models\Catalog\ExchangeRate;
 use App\Models\Catalog\Food;
 use App\Models\Catalog\Restaurant;
 use App\Models\Customer\CustomerAddress;
+use App\Models\Order\CashShift;
 use App\Models\Order\Order;
 use App\Models\Order\OrderItem;
+use App\Models\Order\OrderPayment;
 use App\Models\Order\OrderStatusHistory;
+use App\Models\Table\DiningSession;
+use App\Models\Table\DiningSessionTable;
+use App\Models\Table\DiningTable;
+use App\Models\Table\TableReservation;
+use App\Models\Table\TableStatusHistory;
+use App\Services\Audit\FinancialAuditService;
+use App\Services\Cashier\CashierShiftService;
 use App\Services\Catalog\CouponValidationService;
 use App\Services\Catalog\CurrentShopService;
+use App\Services\Delivery\DeliveryDispatchService;
+use App\Services\Delivery\DeliveryZoneService;
+use App\Services\Inventory\StockDeductionService;
+use App\Services\Kds\KdsService;
+use App\Services\Loyalty\LoyaltyService;
+use App\Services\Promotion\PromotionPricingService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -31,6 +54,15 @@ class OrderService
     public function __construct(
         private readonly CurrentShopService $currentShop,
         private readonly CouponValidationService $couponValidator,
+        private readonly KdsService $kdsService,
+        private readonly PaymentLedgerService $paymentLedger,
+        private readonly CashierShiftService $cashierShifts,
+        private readonly FinancialAuditService $audit,
+        private readonly StockDeductionService $stockDeduction,
+        private readonly DeliveryZoneService $deliveryZones,
+        private readonly DeliveryDispatchService $deliveryDispatch,
+        private readonly LoyaltyService $loyalty,
+        private readonly PromotionPricingService $promoPricing,
     ) {}
 
     /**
@@ -52,7 +84,7 @@ class OrderService
             enforceMinimumOrder: false,
         );
 
-        $minimumOrder = (float) $quote['restaurant']->minimum_order;
+        $minimumOrder = (float) ($quote['minimumOrder'] ?? $quote['restaurant']->minimum_order);
         $belowMinimumOrder = $channel !== OrderChannel::Pos
             && $quote['fulfilment'] === FulfilmentType::Delivery
             && $quote['subtotal'] < $minimumOrder;
@@ -60,13 +92,29 @@ class OrderService
         return [
             'restaurantSlug' => $quote['restaurant']->slug,
             'fulfilment' => $quote['fulfilment']->value,
-            'couponCode' => $quote['coupon']?->code,
+            'couponCode' => $quote['coupon']?->code ?? ($quote['promotion']?->code ?? null),
             'exchangeRate' => $quote['exchangeRate'],
             'minimumOrder' => $minimumOrder,
             'belowMinimumOrder' => $belowMinimumOrder,
+            'deliveryEligible' => (bool) ($quote['deliveryEligible'] ?? true),
+            'deliveryZoneReason' => $quote['deliveryZoneReason'] ?? null,
+            'deliveryZoneMessage' => $quote['deliveryZoneMessage'] ?? null,
+            'deliveryZone' => $quote['deliveryZone'] !== null ? [
+                'id' => $quote['deliveryZone']->id,
+                'name' => $quote['deliveryZone']->name,
+                'nameKm' => $quote['deliveryZone']->name_km,
+                'estimatedMinutes' => (int) $quote['deliveryZone']->estimated_minutes,
+                'minimumOrderAmount' => (float) $quote['deliveryZone']->minimum_order_amount,
+            ] : null,
+            'estimatedDeliveryMinutes' => $quote['estimatedDeliveryMinutes'],
+            'appliedPromotions' => $quote['appliedPromotions'],
+            'discountBreakdown' => $quote['discountBreakdown'],
             'summary' => [
                 'subtotal' => $quote['subtotal'],
                 'discount' => $quote['discount'],
+                'promotionDiscount' => $quote['promotionDiscount'],
+                'tierDiscount' => $quote['tierDiscount'],
+                'loyaltyDiscount' => $quote['loyaltyDiscount'],
                 'deliveryFee' => $quote['deliveryFee'],
                 'serviceFee' => $quote['serviceFee'],
                 'total' => $quote['total'],
@@ -98,7 +146,21 @@ class OrderService
                     ]);
                 }
 
-                return $existing;
+                // Ensure KDS ticket exists idempotently without creating duplicates
+                $this->kdsService->syncTicketForOrder($existing, $customer);
+
+                return $existing->refresh()->load([
+                    'restaurant',
+                    'user',
+                    'items',
+                    'statusHistories',
+                    'kitchenTicket.items.station',
+                    'payments',
+                    'diningSession.primaryTable',
+                    'diningSession.activeSessionTables.table',
+                    'diningTable',
+                    'originTable',
+                ]);
             }
         }
 
@@ -121,13 +183,211 @@ class OrderService
             $exchangeRate = $quote['exchangeRate'];
             $preparedItems = $quote['preparedItems'];
 
+            $diningSession = null;
+            $diningTable = null;
+            $orderRound = 1;
+            $createdSessionEvents = false;
+
+            if ($fulfilment === FulfilmentType::DineIn || ! empty($payload['dining_session_id']) || ! empty($payload['dining_table_id'])) {
+                if (! ($restaurant->dine_in_enabled ?? true)) {
+                    throw ValidationException::withMessages([
+                        'fulfilment' => ['Dine-in service is currently disabled in shop settings.'],
+                    ]);
+                }
+
+                if (! empty($payload['dining_session_id'])) {
+                    /** @var ?DiningSession $diningSession */
+                    $diningSession = DiningSession::query()
+                        ->where('restaurant_id', $restaurant->id)
+                        ->lockForUpdate()
+                        ->find((int) $payload['dining_session_id']);
+
+                    if ($diningSession === null) {
+                        throw ValidationException::withMessages([
+                            'dining_session_id' => ['Selected dining session does not exist for this restaurant.'],
+                        ]);
+                    }
+
+                    $sessionStatus = $diningSession->status instanceof DiningSessionStatus
+                        ? $diningSession->status
+                        : DiningSessionStatus::from((string) $diningSession->status);
+
+                    if (! in_array($sessionStatus, [DiningSessionStatus::Open, DiningSessionStatus::BillRequested], true)) {
+                        throw ValidationException::withMessages([
+                            'dining_session_id' => ["Cannot add orders to a dining session with status {$sessionStatus->value}."],
+                        ]);
+                    }
+
+                    /** @var DiningTable $diningTable */
+                    $diningTable = DiningTable::query()
+                        ->where('restaurant_id', $restaurant->id)
+                        ->lockForUpdate()
+                        ->findOrFail($diningSession->primary_table_id);
+
+                    $tblStatus = $diningTable->status instanceof TableStatus
+                        ? $diningTable->status
+                        : TableStatus::from((string) $diningTable->status);
+
+                    if (! $diningTable->is_active || $tblStatus === TableStatus::Inactive) {
+                        throw ValidationException::withMessages([
+                            'dining_table_id' => ['Cannot place orders for an inactive table.'],
+                        ]);
+                    }
+
+                    if ($sessionStatus === DiningSessionStatus::BillRequested) {
+                        $diningSession->update(['status' => DiningSessionStatus::Open->value]);
+                        $attachedTableIds = DiningSessionTable::query()
+                            ->where('dining_session_id', $diningSession->id)
+                            ->where('status', 'ACTIVE')
+                            ->pluck('dining_table_id')
+                            ->all();
+                        if ($attachedTableIds !== []) {
+                            DiningTable::query()
+                                ->whereIn('id', $attachedTableIds)
+                                ->update(['status' => TableStatus::Occupied->value]);
+                            foreach ($attachedTableIds as $tid) {
+                                TableStatusHistory::query()->create([
+                                    'restaurant_id' => $restaurant->id,
+                                    'dining_table_id' => $tid,
+                                    'dining_session_id' => $diningSession->id,
+                                    'previous_status' => TableStatus::BillRequested->value,
+                                    'new_status' => TableStatus::Occupied->value,
+                                    'changed_by_user_id' => $customer?->id,
+                                    'reason' => 'Reopened tab for additional order round',
+                                    'occurred_at' => now(),
+                                ]);
+                            }
+                        }
+                    }
+                } elseif (! empty($payload['dining_table_id'])) {
+                    /** @var ?DiningTable $diningTable */
+                    $diningTable = DiningTable::query()
+                        ->where('restaurant_id', $restaurant->id)
+                        ->lockForUpdate()
+                        ->find((int) $payload['dining_table_id']);
+
+                    if ($diningTable === null) {
+                        throw ValidationException::withMessages([
+                            'dining_table_id' => ['Selected dining table does not belong to this restaurant.'],
+                        ]);
+                    }
+
+                    $tblStatus = $diningTable->status instanceof TableStatus
+                        ? $diningTable->status
+                        : TableStatus::from((string) $diningTable->status);
+
+                    if (! $diningTable->is_active || $tblStatus === TableStatus::Inactive) {
+                        throw ValidationException::withMessages([
+                            'dining_table_id' => ['Inactive tables cannot receive orders.'],
+                        ]);
+                    }
+
+                    if ($tblStatus === TableStatus::WaitingForCleaning) {
+                        throw ValidationException::withMessages([
+                            'dining_table_id' => ['Table is waiting for cleaning before seating new guests.'],
+                        ]);
+                    }
+
+                    if ($diningTable->current_session_id !== null) {
+                        /** @var DiningSession $diningSession */
+                        $diningSession = DiningSession::query()
+                            ->where('restaurant_id', $restaurant->id)
+                            ->lockForUpdate()
+                            ->findOrFail($diningTable->current_session_id);
+
+                        $sessionStatus = $diningSession->status instanceof DiningSessionStatus
+                            ? $diningSession->status
+                            : DiningSessionStatus::from((string) $diningSession->status);
+
+                        if (! in_array($sessionStatus, [DiningSessionStatus::Open, DiningSessionStatus::BillRequested], true)) {
+                            throw ValidationException::withMessages([
+                                'dining_table_id' => ["Table session is {$sessionStatus->value} and cannot accept new orders."],
+                            ]);
+                        }
+
+                        if ($sessionStatus === DiningSessionStatus::BillRequested) {
+                            $diningSession->update(['status' => DiningSessionStatus::Open->value]);
+                            $diningTable->update(['status' => TableStatus::Occupied->value]);
+                        }
+                    } else {
+                        if ($tblStatus === TableStatus::Reserved) {
+                            $checkedInRes = TableReservation::query()
+                                ->where('dining_table_id', $diningTable->id)
+                                ->where('status', ReservationStatus::CheckedIn->value)
+                                ->exists();
+                            if ($checkedInRes) {
+                                throw ValidationException::withMessages([
+                                    'dining_table_id' => ['Table is held for a checked-in reservation. Seat the reservation instead.'],
+                                ]);
+                            }
+                        }
+
+                        if (! in_array($tblStatus, [TableStatus::Available, TableStatus::Reserved], true)) {
+                            throw ValidationException::withMessages([
+                                'dining_table_id' => ["Table status {$tblStatus->value} cannot accept a new dine-in session."],
+                            ]);
+                        }
+
+                        $waiterId = isset($payload['waiter_user_id']) ? (int) $payload['waiter_user_id'] : $customer?->id;
+                        $diningSession = DiningSession::query()->create([
+                            'session_number' => 'SES-'.now('Asia/Phnom_Penh')->format('ymd').'-'.strtoupper(Str::random(6)),
+                            'restaurant_id' => $restaurant->id,
+                            'primary_table_id' => $diningTable->id,
+                            'guest_count' => max(1, (int) ($payload['guest_count'] ?? 1)),
+                            'waiter_user_id' => $waiterId,
+                            'customer_name' => filled($payload['customer_name'] ?? null) ? trim((string) $payload['customer_name']) : null,
+                            'customer_phone' => filled($payload['customer_phone'] ?? null) ? trim((string) $payload['customer_phone']) : null,
+                            'status' => DiningSessionStatus::Open->value,
+                            'started_by_user_id' => $customer?->id ?? $waiterId,
+                            'started_at' => now(),
+                        ]);
+
+                        DiningSessionTable::query()->create([
+                            'dining_session_id' => $diningSession->id,
+                            'dining_table_id' => $diningTable->id,
+                            'restaurant_id' => $restaurant->id,
+                            'is_primary' => true,
+                            'status' => 'ACTIVE',
+                            'attached_at' => now(),
+                            'attached_by_user_id' => $customer?->id,
+                        ]);
+
+                        $diningTable->update([
+                            'status' => TableStatus::Occupied->value,
+                            'current_session_id' => $diningSession->id,
+                        ]);
+
+                        TableStatusHistory::query()->create([
+                            'restaurant_id' => $restaurant->id,
+                            'dining_table_id' => $diningTable->id,
+                            'dining_session_id' => $diningSession->id,
+                            'previous_status' => $tblStatus->value,
+                            'new_status' => TableStatus::Occupied->value,
+                            'changed_by_user_id' => $customer?->id,
+                            'reason' => "Dine-in session {$diningSession->session_number} started from POS",
+                            'occurred_at' => now(),
+                        ]);
+
+                        $createdSessionEvents = true;
+                    }
+                } else {
+                    throw ValidationException::withMessages([
+                        'dining_table_id' => ['A dining table or active dining session is required for dine-in orders.'],
+                    ]);
+                }
+
+                $orderRound = (int) (Order::query()->where('dining_session_id', $diningSession->id)->max('order_round') ?? 0) + 1;
+            }
+
             $address = $quote['address'];
             $customerName = filled($payload['customer_name'] ?? null)
                 ? trim((string) $payload['customer_name'])
-                : ($address['recipientName'] ?? ($channel === OrderChannel::Pos ? 'Walk-in Customer' : $customer?->name));
+                : ($address['recipientName']
+                    ?? $diningSession?->customer_name
+                    ?? ($diningTable !== null ? "Table {$diningTable->table_number}" : ($channel === OrderChannel::Pos ? 'Walk-in Customer' : $customer?->name)));
             $customerPhone = filled($payload['customer_phone'] ?? null)
                 ? trim((string) $payload['customer_phone'])
-                : ($address['phone'] ?? ($channel === OrderChannel::Pos ? null : $customer?->phone));
+                : ($address['phone'] ?? $diningSession?->customer_phone ?? ($channel === OrderChannel::Pos ? null : $customer?->phone));
 
             $paidAmount = null;
             $changeAmount = null;
@@ -135,8 +395,29 @@ class OrderService
             $paymentVerifiedAt = null;
             $paymentVerifiedByUserId = null;
             $initialStatus = OrderStatus::Pending;
+            $cashierShift = null;
+            $rawPaidAmount = null;
+            $completeImmediately = false;
 
             if ($channel === OrderChannel::Pos) {
+                if (! empty($payload['cash_shift_id'])) {
+                    $requestedShift = CashShift::query()
+                        ->where('restaurant_id', $restaurant->id)
+                        ->lockForUpdate()
+                        ->find((int) $payload['cash_shift_id']);
+                    if ($requestedShift === null || $requestedShift->status !== CashShiftStatus::Open) {
+                        throw ValidationException::withMessages([
+                            'cash_shift_id' => ['Selected cashier shift is invalid or already closed.'],
+                        ]);
+                    }
+                    if ($customer !== null && $customer->role === UserRole::RestaurantStaff && (int) $requestedShift->cashier_user_id !== (int) $customer->id) {
+                        throw new AuthorizationException('Cashiers cannot assign POS orders to another cashier\'s shift.');
+                    }
+                    $cashierShift = $requestedShift;
+                } elseif ($customer !== null) {
+                    $cashierShift = $this->cashierShifts->findActiveShiftForCashier($customer, $restaurant->id);
+                }
+
                 $completeImmediately = filter_var($payload['complete_immediately'] ?? false, FILTER_VALIDATE_BOOLEAN);
                 $rawPaidAmount = isset($payload['paid_amount']) && $payload['paid_amount'] !== null && $payload['paid_amount'] !== ''
                     ? round((float) $payload['paid_amount'], 2)
@@ -168,16 +449,37 @@ class OrderService
                 }
             }
 
+            $orderCustomerUserId = $channel === OrderChannel::Pos
+                ? (filled($payload['customer_user_id'] ?? null) ? (int) $payload['customer_user_id'] : null)
+                : $customer?->id;
+
             $order = Order::query()->create([
                 'order_number' => 'F24-'.strtoupper(Str::random(8)),
                 'idempotency_key' => $idempotencyKey,
                 'restaurant_id' => $restaurant->id,
-                'user_id' => $channel === OrderChannel::Pos ? null : $customer?->id,
+                'user_id' => $orderCustomerUserId,
                 'created_by_user_id' => $customer?->id,
+                'cashier_id' => $channel === OrderChannel::Pos ? $customer?->id : null,
+                'cash_shift_id' => $cashierShift?->id,
+                'dining_session_id' => $diningSession?->id,
+                'origin_dining_session_id' => $diningSession?->id,
+                'dining_table_id' => $diningTable?->id,
+                'origin_table_id' => $diningTable?->id,
+                'order_round' => $orderRound,
                 'customer_name' => $customerName,
                 'customer_phone' => $customerPhone,
                 'coupon_id' => $coupon?->id,
-                'coupon_code' => $coupon?->code,
+                'coupon_code' => $coupon?->code ?? ($quote['promotion']?->code ?? null),
+                'coupon_restored' => false,
+                'delivery_zone_id' => $quote['deliveryZone']?->id,
+                'delivery_zone_name' => $quote['deliveryZone']?->name,
+                'estimated_delivery_minutes' => $quote['estimatedDeliveryMinutes'],
+                'promotion_id' => $quote['promotion']?->id,
+                'promotion_discount' => $quote['promotionDiscount'],
+                'loyalty_redemption_id' => $quote['loyaltyRedemption']?->id,
+                'loyalty_discount' => $quote['loyaltyDiscount'],
+                'tier_discount' => $quote['tierDiscount'],
+                'applied_discounts_breakdown' => $quote['discountBreakdown'],
                 'channel' => $channel->value,
                 'fulfilment' => $fulfilment->value,
                 'payment_method' => $paymentMethod->value,
@@ -234,7 +536,105 @@ class OrderService
                 $coupon->increment('used_count');
             }
 
-            return $order->load(['restaurant', 'user', 'items', 'statusHistories']);
+            $this->promoPricing->commitOrderPromotionsAndRedemption(
+                order: $order,
+                appliedPromotions: $quote['appliedPromotions'],
+                loyaltyRedemption: $quote['loyaltyRedemption'],
+                loyaltyDiscount: (float) $quote['loyaltyDiscount'],
+                freeDeliverySavedUsd: (float) ($quote['baseDeliveryFee'] ?? $deliveryFee),
+            );
+
+            // Ensure delivery record exists for delivery orders
+            $this->deliveryDispatch->ensureForOrder($order->fresh(['restaurant', 'user']), $customer);
+
+            // Create payment ledger entry for immediate POS cash settlement or pending digital payment intent
+            if ($channel === OrderChannel::Pos && $paymentMethod === PaymentMethod::Cash && $paidAmount !== null) {
+                $this->paymentLedger->recordPayment($customer, $order, [
+                    'payment_method' => PaymentMethod::Cash->value,
+                    'amount' => $total,
+                    'tendered_amount' => $paidAmount,
+                    'currency' => 'USD',
+                    'cash_shift_id' => $cashierShift?->id,
+                    'dining_session_id' => $diningSession?->id,
+                ]);
+            } elseif ($paymentMethod !== PaymentMethod::Cash && $customer !== null) {
+                $intentAmount = ($channel === OrderChannel::Pos && $rawPaidAmount !== null && $rawPaidAmount > 0 && $rawPaidAmount < $total)
+                    ? $rawPaidAmount
+                    : $total;
+                $this->paymentLedger->recordPayment(
+                    actor: $customer,
+                    order: $order,
+                    payload: [
+                        'payment_method' => $paymentMethod->value,
+                        'amount' => $intentAmount,
+                        'currency' => 'USD',
+                        'cash_shift_id' => $cashierShift?->id,
+                        'dining_session_id' => $diningSession?->id,
+                    ],
+                    allowCustomerSelfInitiate: $channel !== OrderChannel::Pos,
+                );
+            }
+
+            // Validate & reserve/consume recipe ingredients atomically before finalizing order
+            $this->stockDeduction->handleOrderPlaced(
+                order: $order->load('items.food'),
+                actor: $customer,
+                stockOverride: filter_var($payload['stock_override'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                overrideReason: filled($payload['stock_override_reason'] ?? null) ? trim((string) $payload['stock_override_reason']) : null,
+            );
+
+            // Route order to Kitchen Display System (KDS)
+            $this->kdsService->syncTicketForOrder($order, $customer);
+
+            // Idempotently award loyalty points when the order is already paid on creation (e.g. POS cash with linked customer)
+            $order->refresh();
+            if ($order->payment_status === PaymentStatus::Paid) {
+                $this->loyalty->earnPointsForOrder($order, $customer);
+            }
+
+            $this->audit->log(
+                actor: $customer,
+                restaurantId: $restaurant->id,
+                action: 'order.created',
+                entityType: 'order',
+                entityId: $order->id,
+                previousState: null,
+                newState: [
+                    'orderNumber' => $order->order_number,
+                    'channel' => $channel->value,
+                    'total' => $total,
+                    'paymentMethod' => $paymentMethod->value,
+                    'paymentStatus' => $order->payment_status instanceof PaymentStatus ? $order->payment_status->value : (string) $order->payment_status,
+                    'cashShiftId' => $cashierShift?->id,
+                ],
+                requestReference: $order->order_number,
+            );
+
+            DB::afterCommit(function () use ($order, $diningSession, $diningTable, $createdSessionEvents): void {
+                event(new OrderPlaced($order->refresh()));
+                if ($diningSession !== null) {
+                    event(new DiningSessionUpdated($diningSession->refresh(), $createdSessionEvents ? 'started' : 'order_added'));
+                }
+                if ($createdSessionEvents && $diningTable !== null) {
+                    event(new TableStateUpdated($diningTable->refresh(), 'occupied'));
+                }
+            });
+
+            return $order->refresh()->load([
+                'restaurant',
+                'user',
+                'items',
+                'statusHistories',
+                'kitchenTicket.items.station',
+                'payments',
+                'diningSession.primaryTable',
+                'diningSession.activeSessionTables.table',
+                'diningTable',
+                'originTable',
+                'delivery.zone',
+                'delivery.driver',
+                'delivery.codCollection',
+            ]);
         });
     }
 
@@ -263,21 +663,34 @@ class OrderService
                 ]);
             }
 
-            if ($locked->fulfilment === FulfilmentType::Pickup && $status === OrderStatus::OutForDelivery) {
+            if (in_array($locked->fulfilment, [FulfilmentType::Pickup, FulfilmentType::DineIn], true) && $status === OrderStatus::OutForDelivery) {
                 throw ValidationException::withMessages([
-                    'status' => ['Pickup orders cannot be marked as OUT_FOR_DELIVERY.'],
+                    'status' => ['Non-delivery orders cannot be marked as OUT_FOR_DELIVERY.'],
                 ]);
             }
 
             // DELIVERED must never automatically mark an unverified or unpaid order as PAID.
-            $locked->update(['status' => $status->value]);
-
-            if ($status === OrderStatus::Cancelled && $current !== OrderStatus::Cancelled && $locked->coupon_id !== null) {
-                Coupon::query()
-                    ->where('id', $locked->coupon_id)
-                    ->where('used_count', '>', 0)
-                    ->decrement('used_count');
+            $updates = ['status' => $status->value];
+            if ($status === OrderStatus::Cancelled && filled($note)) {
+                $updates['cancellation_reason'] = trim((string) $note);
             }
+            $locked->update($updates);
+
+            if ($status === OrderStatus::Cancelled && $current !== OrderStatus::Cancelled) {
+                if ($locked->coupon_id !== null && ! $locked->coupon_restored) {
+                    $locked->update(['coupon_restored' => true]);
+                    Coupon::query()
+                        ->where('id', $locked->coupon_id)
+                        ->where('used_count', '>', 0)
+                        ->decrement('used_count');
+                }
+                $this->promoPricing->reverseOrderPromotionUsages($locked);
+                $this->loyalty->handleOrderReversedOrRefunded($locked->refresh(), $actor, true);
+                $this->kdsService->cancelTicketForOrder($locked, $actor, $note);
+            }
+
+            $this->deliveryDispatch->syncFromOrderStatus($locked->refresh(), $status, $actor);
+            $this->stockDeduction->handleOrderStatusTransition($locked->refresh(), $status, $actor);
 
             OrderStatusHistory::query()->create([
                 'order_id' => $locked->id,
@@ -287,7 +700,128 @@ class OrderService
                 'occurred_at' => now(),
             ]);
 
-            return $locked->refresh()->load(['restaurant', 'user', 'items', 'statusHistories']);
+            $this->audit->log(
+                actor: $actor,
+                restaurantId: $locked->restaurant_id,
+                action: $status === OrderStatus::Cancelled ? 'order.cancelled' : 'order.status_updated',
+                entityType: 'order',
+                entityId: $locked->id,
+                previousState: ['status' => $current->value],
+                newState: ['status' => $status->value],
+                reason: $note,
+                requestReference: $locked->order_number,
+            );
+
+            return $locked->refresh()->load(['restaurant', 'user', 'items', 'statusHistories', 'kitchenTicket.items.station', 'payments']);
+        });
+    }
+
+    /**
+     * Cancel a single order item, notify KDS, and adjust unpaid order totals safely.
+     *
+     * @throws AuthorizationException|ValidationException
+     */
+    public function cancelItem(User $actor, Order $order, OrderItem $item, string $reason): Order
+    {
+        $order->loadMissing('restaurant');
+        Gate::forUser($actor)->authorize('manage', $order);
+
+        if ((int) $item->order_id !== (int) $order->id) {
+            throw ValidationException::withMessages([
+                'item' => ['Order item does not belong to this order.'],
+            ]);
+        }
+
+        if (! filled($reason)) {
+            throw ValidationException::withMessages([
+                'reason' => ['A cancellation reason is required.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($actor, $order, $item, $reason): Order {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            /** @var OrderItem $lockedItem */
+            $lockedItem = OrderItem::query()->whereKey($item->id)->lockForUpdate()->firstOrFail();
+
+            $orderStatus = $lockedOrder->status instanceof OrderStatus ? $lockedOrder->status : OrderStatus::from((string) $lockedOrder->status);
+            if (in_array($orderStatus, [OrderStatus::Delivered, OrderStatus::Cancelled], true)) {
+                throw ValidationException::withMessages([
+                    'order' => ["Cannot cancel items on a {$orderStatus->value} order."],
+                ]);
+            }
+
+            if ($lockedItem->is_cancelled) {
+                throw ValidationException::withMessages([
+                    'item' => ['This item has already been cancelled.'],
+                ]);
+            }
+
+            $lockedItem->update([
+                'is_cancelled' => true,
+                'cancelled_at' => now(),
+                'cancellation_reason' => trim($reason),
+            ]);
+
+            $this->kdsService->cancelTicketItemForOrderItem($lockedItem, $actor, trim($reason));
+            $this->stockDeduction->handleOrderItemCancelled($lockedItem, $actor, trim($reason));
+
+            $activeItems = OrderItem::query()
+                ->where('order_id', $lockedOrder->id)
+                ->where('is_cancelled', false)
+                ->get();
+
+            $paymentStatus = $lockedOrder->payment_status instanceof PaymentStatus
+                ? $lockedOrder->payment_status
+                : PaymentStatus::from((string) $lockedOrder->payment_status);
+
+            if ($activeItems->isEmpty()) {
+                $lockedOrder->update([
+                    'status' => OrderStatus::Cancelled->value,
+                    'cancellation_reason' => trim($reason),
+                ]);
+
+                if ($lockedOrder->coupon_id !== null && ! $lockedOrder->coupon_restored) {
+                    $lockedOrder->update(['coupon_restored' => true]);
+                    Coupon::query()
+                        ->where('id', $lockedOrder->coupon_id)
+                        ->where('used_count', '>', 0)
+                        ->decrement('used_count');
+                }
+            } elseif ($paymentStatus === PaymentStatus::Unpaid) {
+                // Adjust unpaid order totals from remaining active items
+                $newSubtotal = round((float) $activeItems->sum('line_total'), 2);
+                $newDiscount = min((float) $lockedOrder->discount, $newSubtotal);
+                $newTotal = round(max($newSubtotal - $newDiscount, 0) + (float) $lockedOrder->delivery_fee + (float) $lockedOrder->service_fee, 2);
+
+                $lockedOrder->update([
+                    'subtotal' => $newSubtotal,
+                    'discount' => $newDiscount,
+                    'total' => $newTotal,
+                ]);
+            }
+
+            OrderStatusHistory::query()->create([
+                'order_id' => $lockedOrder->id,
+                'status' => ($lockedOrder->refresh()->status instanceof OrderStatus ? $lockedOrder->status->value : (string) $lockedOrder->status),
+                'changed_by_user_id' => $actor->id,
+                'note' => "Cancelled item '{$lockedItem->food_name}': ".trim($reason),
+                'occurred_at' => now(),
+            ]);
+
+            $this->audit->log(
+                actor: $actor,
+                restaurantId: $lockedOrder->restaurant_id,
+                action: 'order.item_cancelled',
+                entityType: 'order_item',
+                entityId: $lockedItem->id,
+                previousState: ['isCancelled' => false, 'lineTotal' => $lockedItem->line_total],
+                newState: ['isCancelled' => true, 'orderTotal' => $lockedOrder->total],
+                reason: trim($reason),
+                requestReference: $lockedOrder->order_number,
+            );
+
+            return $lockedOrder->refresh()->load(['restaurant', 'user', 'items', 'statusHistories', 'kitchenTicket.items.station', 'payments']);
         });
     }
 
@@ -302,11 +836,12 @@ class OrderService
         ?string $paymentReference = null,
         ?string $note = null,
         ?float $refundedAmount = null,
+        ?PaymentMethod $paymentMethod = null,
     ): Order {
         $order->loadMissing('restaurant');
         Gate::forUser($actor)->authorize('manage', $order);
 
-        return DB::transaction(function () use ($actor, $order, $paymentStatus, $paidAmount, $paymentReference, $note, $refundedAmount): Order {
+        return DB::transaction(function () use ($actor, $order, $paymentStatus, $paidAmount, $paymentReference, $note, $refundedAmount, $paymentMethod): Order {
             /** @var Order $locked */
             $locked = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
 
@@ -319,6 +854,10 @@ class OrderService
             $method = $locked->payment_method instanceof PaymentMethod
                 ? $locked->payment_method
                 : PaymentMethod::from((string) $locked->payment_method);
+
+            if ($paymentMethod !== null && $currentPayment !== PaymentStatus::Paid) {
+                $method = $paymentMethod;
+            }
 
             if ($currentPayment === $paymentStatus) {
                 throw ValidationException::withMessages([
@@ -350,7 +889,10 @@ class OrderService
                 ]);
             }
 
-            $updates = ['payment_status' => $paymentStatus->value];
+            $updates = [
+                'payment_status' => $paymentStatus->value,
+                'payment_method' => $method->value,
+            ];
             $total = round((float) $locked->total, 2);
 
             if ($paymentStatus === PaymentStatus::Paid) {
@@ -392,6 +934,78 @@ class OrderService
 
             $locked->update($updates);
 
+            // Sync legacy payment update with order_payments ledger cleanly
+            if ($paymentStatus === PaymentStatus::Paid) {
+                $shift = $this->cashierShifts->findActiveShiftForCashier($actor, $locked->restaurant_id);
+                $pendingLedger = OrderPayment::query()
+                    ->where('order_id', $locked->id)
+                    ->whereIn('status', [PaymentTransactionStatus::Pending->value, PaymentTransactionStatus::Processing->value])
+                    ->orderBy('id')
+                    ->first();
+
+                $providerCode = match ($method) {
+                    PaymentMethod::Cash => 'cash',
+                    PaymentMethod::Khqr => 'bakong_khqr',
+                    PaymentMethod::Aba => 'aba_payway',
+                    PaymentMethod::Acleda => 'acleda',
+                    PaymentMethod::Wing => 'wing',
+                };
+
+                if ($pendingLedger !== null && (int) round((float) $pendingLedger->amount * 100) === (int) round($total * 100)) {
+                    $pendingLedger->update([
+                        'cash_shift_id' => $shift?->id ?? $pendingLedger->cash_shift_id ?? $locked->cash_shift_id,
+                        'cashier_user_id' => $pendingLedger->cashier_user_id ?? $actor->id,
+                        'payment_method' => $method->value,
+                        'provider' => $providerCode,
+                        'status' => PaymentTransactionStatus::Paid->value,
+                        'payment_reference' => $updates['payment_reference'] ?? $pendingLedger->payment_reference,
+                        'provider_transaction_id' => $updates['payment_reference'] ?? $pendingLedger->provider_transaction_id,
+                        'tendered_amount' => $updates['paid_amount'],
+                        'change_amount' => $updates['change_amount'],
+                        'paid_at' => now(),
+                        'verified_at' => now(),
+                        'verified_by_user_id' => $actor->id,
+                        'verification_note' => $note ?: 'Verified via order payment update',
+                    ]);
+                } elseif (! OrderPayment::query()->where('order_id', $locked->id)->where('status', PaymentTransactionStatus::Paid->value)->exists()) {
+                    OrderPayment::query()->create([
+                        'payment_number' => 'PAY-'.now('Asia/Phnom_Penh')->format('ymd').'-'.strtoupper(Str::random(6)),
+                        'order_id' => $locked->id,
+                        'restaurant_id' => $locked->restaurant_id,
+                        'cash_shift_id' => $shift?->id ?? $locked->cash_shift_id,
+                        'dining_session_id' => $locked->dining_session_id,
+                        'cashier_user_id' => $actor->id,
+                        'payment_method' => $method->value,
+                        'provider' => $providerCode,
+                        'payment_reference' => $updates['payment_reference'] ?? null,
+                        'provider_transaction_id' => $updates['payment_reference'] ?? null,
+                        'amount' => $total,
+                        'tendered_amount' => $updates['paid_amount'],
+                        'change_amount' => $updates['change_amount'],
+                        'currency' => 'USD',
+                        'exchange_rate_snapshot' => (float) ($locked->exchange_rate ?: 4100),
+                        'amount_khr' => round(($total * (float) ($locked->exchange_rate ?: 4100)) / 100) * 100,
+                        'status' => PaymentTransactionStatus::Paid->value,
+                        'refunded_amount' => 0,
+                        'paid_at' => now(),
+                        'verified_at' => now(),
+                        'verified_by_user_id' => $actor->id,
+                        'verification_note' => $note ?: 'Verified via order payment update',
+                    ]);
+                }
+            } elseif ($paymentStatus === PaymentStatus::Refunded) {
+                $refundVal = (float) ($updates['refunded_amount'] ?? $total);
+                OrderPayment::query()
+                    ->where('order_id', $locked->id)
+                    ->where('status', PaymentTransactionStatus::Paid->value)
+                    ->update([
+                        'status' => $refundVal >= $total
+                            ? PaymentTransactionStatus::Refunded->value
+                            : PaymentTransactionStatus::PartiallyRefunded->value,
+                        'refunded_amount' => $refundVal,
+                    ]);
+            }
+
             $historyNote = filled($note)
                 ? trim((string) $note)
                 : (filled($paymentReference)
@@ -406,7 +1020,27 @@ class OrderService
                 'occurred_at' => now(),
             ]);
 
-            return $locked->refresh()->load(['restaurant', 'user', 'items', 'statusHistories']);
+            $locked->refresh();
+            if ($paymentStatus === PaymentStatus::Paid) {
+                $this->loyalty->earnPointsForOrder($locked, $actor);
+            } elseif ($paymentStatus === PaymentStatus::Refunded) {
+                $this->promoPricing->reverseOrderPromotionUsages($locked);
+                $this->loyalty->handleOrderReversedOrRefunded($locked, $actor, true);
+            }
+
+            $this->audit->log(
+                actor: $actor,
+                restaurantId: $locked->restaurant_id,
+                action: 'order.payment_status_updated',
+                entityType: 'order',
+                entityId: $locked->id,
+                previousState: ['paymentStatus' => $currentPayment->value],
+                newState: ['paymentStatus' => $paymentStatus->value, 'paidAmount' => $updates['paid_amount'] ?? $locked->paid_amount],
+                reason: $historyNote,
+                requestReference: $locked->order_number,
+            );
+
+            return $locked->refresh()->load(['restaurant', 'user', 'items', 'statusHistories', 'kitchenTicket.items.station', 'payments']);
         });
     }
 
@@ -428,14 +1062,24 @@ class OrderService
                 ]);
             }
 
-            $locked->update(['status' => OrderStatus::Cancelled->value]);
+            $locked->update([
+                'status' => OrderStatus::Cancelled->value,
+                'cancellation_reason' => $reason ?: 'Cancelled by customer',
+            ]);
 
-            if ($locked->coupon_id !== null) {
+            if ($locked->coupon_id !== null && ! $locked->coupon_restored) {
+                $locked->update(['coupon_restored' => true]);
                 Coupon::query()
                     ->where('id', $locked->coupon_id)
                     ->where('used_count', '>', 0)
                     ->decrement('used_count');
             }
+
+            $this->promoPricing->reverseOrderPromotionUsages($locked);
+            $this->loyalty->handleOrderReversedOrRefunded($locked->refresh(), $customer, true);
+            $this->deliveryDispatch->syncFromOrderStatus($locked->refresh(), OrderStatus::Cancelled, $customer);
+            $this->kdsService->cancelTicketForOrder($locked, $customer, $reason ?: 'Cancelled by customer');
+            $this->stockDeduction->handleOrderStatusTransition($locked->refresh(), OrderStatus::Cancelled, $customer);
 
             OrderStatusHistory::query()->create([
                 'order_id' => $locked->id,
@@ -445,7 +1089,19 @@ class OrderService
                 'occurred_at' => now(),
             ]);
 
-            return $locked->refresh()->load(['restaurant', 'user', 'items', 'statusHistories']);
+            $this->audit->log(
+                actor: $customer,
+                restaurantId: $locked->restaurant_id,
+                action: 'order.customer_cancelled',
+                entityType: 'order',
+                entityId: $locked->id,
+                previousState: ['status' => $current->value],
+                newState: ['status' => OrderStatus::Cancelled->value],
+                reason: $reason ?: 'Cancelled by customer',
+                requestReference: $locked->order_number,
+            );
+
+            return $locked->refresh()->load(['restaurant', 'user', 'items', 'statusHistories', 'kitchenTicket.items.station', 'payments']);
         });
     }
 
@@ -554,6 +1210,12 @@ class OrderService
                     'fulfilment' => ['Pick-up is currently disabled.'],
                 ]);
             }
+
+            if ($fulfilment === FulfilmentType::DineIn && ! ($restaurant->dine_in_enabled ?? true)) {
+                throw ValidationException::withMessages([
+                    'fulfilment' => ['Dine-in is currently disabled.'],
+                ]);
+            }
         }
 
         if (! in_array($paymentMethod->value, $restaurant->enabledPaymentMethods(), true)) {
@@ -592,6 +1254,8 @@ class OrderService
                 'street' => $savedAddress->street,
                 'houseNumber' => $savedAddress->house_number,
                 'additionalInfo' => (string) ($savedAddress->additional_info ?? ''),
+                'latitude' => $savedAddress->latitude,
+                'longitude' => $savedAddress->longitude,
             ];
         }
 
@@ -713,60 +1377,112 @@ class OrderService
             ];
         }
 
-        if ($enforceMinimumOrder && $channel !== OrderChannel::Pos && $fulfilment === FulfilmentType::Delivery && $subtotal < (float) $restaurant->minimum_order) {
-            throw ValidationException::withMessages([
-                'items' => ['Order subtotal is below the minimum order amount.'],
-            ]);
-        }
-
         $deliveryFee = 0.0;
+        $baseDeliveryFee = 0.0;
         $serviceFee = 0.0;
+        $deliveryZone = null;
+        $deliveryEligible = true;
+        $deliveryZoneReason = null;
+        $deliveryZoneMessage = null;
+        $minimumOrder = (float) ($restaurant->minimum_order ?? 0);
+        $estimatedDeliveryMinutes = $fulfilment === FulfilmentType::Delivery
+            ? (int) ($restaurant->default_delivery_eta_minutes ?? $restaurant->delivery_minutes ?? 35)
+            : null;
+
         if ($fulfilment === FulfilmentType::Delivery) {
-            $deliveryFee = (float) $restaurant->delivery_fee;
-            if ($restaurant->free_delivery_threshold !== null && $subtotal >= (float) $restaurant->free_delivery_threshold) {
-                $deliveryFee = 0.0;
+            if ($resolvedAddress !== null) {
+                $zoneEval = $this->deliveryZones->evaluateAddressForRestaurant($restaurant, $resolvedAddress, $subtotal);
+                $deliveryEligible = $zoneEval['eligible'];
+                $deliveryZoneReason = $zoneEval['reason'];
+                $deliveryZoneMessage = $zoneEval['message'];
+                $deliveryZone = $zoneEval['zone'];
+                $baseDeliveryFee = (float) $zoneEval['deliveryFee'];
+                $deliveryFee = $baseDeliveryFee;
+                $minimumOrder = (float) $zoneEval['minimumOrder'];
+                $estimatedDeliveryMinutes = (int) $zoneEval['estimatedMinutes'];
+
+                if ($requireDeliveryAddress && ! $deliveryEligible) {
+                    throw ValidationException::withMessages([
+                        'address' => [$deliveryZoneMessage ?: 'Selected address is outside delivery service coverage.'],
+                    ]);
+                }
+            } else {
+                $baseDeliveryFee = (float) $restaurant->delivery_fee;
+                if ($restaurant->free_delivery_threshold !== null && $subtotal >= (float) $restaurant->free_delivery_threshold) {
+                    $baseDeliveryFee = 0.0;
+                }
+                $deliveryFee = $baseDeliveryFee;
             }
             $serviceFee = (float) ($restaurant->service_fee ?? 0.25);
         }
 
-        // Online self-pickup discount applies ONLY to online customer channels, never to walk-in POS counter sales.
-        $discount = 0.0;
+        if ($enforceMinimumOrder && $channel !== OrderChannel::Pos && $fulfilment === FulfilmentType::Delivery && $subtotal < $minimumOrder) {
+            throw ValidationException::withMessages([
+                'items' => ['Order subtotal is below the minimum order amount ($'.number_format($minimumOrder, 2).').'],
+            ]);
+        }
+
+        // Online self-pickup discount applies ONLY to online customer pickup channels, never to walk-in POS counter sales or dine-in.
+        $pickupDiscount = 0.0;
         if ($channel !== OrderChannel::Pos && $fulfilment === FulfilmentType::Pickup && $restaurant->pickup_discount_percent) {
-            $discount = round($subtotal * ($restaurant->pickup_discount_percent / 100), 2);
+            $pickupDiscount = round($subtotal * ($restaurant->pickup_discount_percent / 100), 2);
         }
 
-        $coupon = null;
-        if (! empty($payload['coupon_code'])) {
-            if (! $restaurant->accepts_vouchers) {
-                throw ValidationException::withMessages([
-                    'coupon_code' => ['This restaurant does not accept vouchers.'],
-                ]);
-            }
+        $pricingCustomer = $channel === OrderChannel::Pos
+            ? (filled($payload['customer_user_id'] ?? null) ? User::query()->find((int) $payload['customer_user_id']) : null)
+            : $actor;
 
-            $couponResult = $this->couponValidator->validateAndCalculate(
-                rawCode: (string) $payload['coupon_code'],
-                subtotal: $subtotal,
-                customer: $actor,
-                channel: $channel,
-                fulfilment: $fulfilment,
-                lockForUpdate: $lockCoupon,
-            );
-            $coupon = $couponResult['coupon'];
-            if ($couponResult['freeDelivery']) {
-                $deliveryFee = 0.0;
-            }
-            $discount = round($discount + $couponResult['discount'], 2);
+        $pricingLines = array_map(static fn (array $item): array => [
+            'food' => $item['food'],
+            'unitPrice' => (float) $item['unit_price'],
+            'quantity' => (int) $item['quantity'],
+            'lineTotal' => (float) $item['line_total'],
+        ], $preparedItems);
+
+        $promoResult = $this->promoPricing->evaluateOrderPricing(
+            restaurant: $restaurant,
+            customer: $pricingCustomer,
+            channel: $channel,
+            fulfilment: $fulfilment,
+            lines: $pricingLines,
+            subtotal: max($subtotal - $pickupDiscount, 0.0),
+            baseDeliveryFee: $baseDeliveryFee,
+            couponCode: filled($payload['coupon_code'] ?? null) ? (string) $payload['coupon_code'] : null,
+            loyaltyRedemptionId: filled($payload['loyalty_redemption_id'] ?? null) ? (int) $payload['loyalty_redemption_id'] : null,
+            lockCoupon: $lockCoupon,
+        );
+
+        if ($promoResult['freeDelivery']) {
+            $deliveryFee = 0.0;
         }
 
-        $discount = min($discount, $subtotal);
+        $discount = min(round($pickupDiscount + (float) $promoResult['totalDiscount'], 2), $subtotal);
         $total = round(max($subtotal - $discount, 0) + $deliveryFee + $serviceFee, 2);
         $exchangeRate = ExchangeRate::current()?->rate ?? (float) config('trovjet.khr_per_usd', 4100);
+
+        $breakdown = $promoResult['breakdown'];
+        $breakdown['pickupDiscount'] = round($pickupDiscount, 2);
+        $breakdown['totalDiscount'] = round($discount, 2);
 
         return [
             'restaurant' => $restaurant,
             'fulfilment' => $fulfilment,
             'paymentMethod' => $paymentMethod,
-            'coupon' => $coupon,
+            'coupon' => $promoResult['coupon'],
+            'promotion' => $promoResult['promotion'],
+            'promotionDiscount' => $promoResult['promotionDiscount'],
+            'appliedPromotions' => $promoResult['appliedPromotions'],
+            'tierDiscount' => $promoResult['tierDiscount'],
+            'loyaltyRedemption' => $promoResult['loyaltyRedemption'],
+            'loyaltyDiscount' => $promoResult['loyaltyDiscount'],
+            'discountBreakdown' => $breakdown,
+            'deliveryZone' => $deliveryZone,
+            'deliveryEligible' => $deliveryEligible,
+            'deliveryZoneReason' => $deliveryZoneReason,
+            'deliveryZoneMessage' => $deliveryZoneMessage,
+            'minimumOrder' => round($minimumOrder, 2),
+            'estimatedDeliveryMinutes' => $estimatedDeliveryMinutes,
+            'baseDeliveryFee' => round($baseDeliveryFee, 2),
             'address' => $resolvedAddress,
             'exchangeRate' => (float) $exchangeRate,
             'subtotal' => $subtotal,

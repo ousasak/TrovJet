@@ -1,4 +1,4 @@
-// Exports the development catalogue in lib/data.ts to backend/db/seeds/catalog.json
+// Exports the development catalogue in src/lib/data.ts to backend/db/seeds/catalog.json
 // so the Rails seeds load exactly the data the customer site shows.
 // Usage: npm run export:catalog
 
@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const source = readFileSync(join(root, "lib", "data.ts"), "utf8");
+const source = readFileSync(join(root, "src", "lib", "data.ts"), "utf8");
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });

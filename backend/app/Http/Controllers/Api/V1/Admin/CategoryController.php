@@ -6,6 +6,7 @@ use App\Enums\Auth\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Catalog\MenuCategoryResource;
 use App\Models\Catalog\MenuCategory;
+use App\Models\Kds\KitchenStation;
 use App\Services\Catalog\CurrentShopService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -24,6 +25,7 @@ class CategoryController extends Controller
         $shop = $currentShop->resolveForAdmin();
         $query = MenuCategory::query()
             ->where('restaurant_id', $shop->id)
+            ->with('kitchenStation')
             ->withCount('foods')
             ->orderBy('position')
             ->orderBy('id');
@@ -78,21 +80,33 @@ class CategoryController extends Controller
                 Rule::unique('menu_categories', 'name')->where('restaurant_id', $shop->id),
             ],
             'image_url' => ['nullable', 'string', 'max:500'],
+            'kitchen_station_id' => ['nullable', 'integer', 'exists:kitchen_stations,id'],
             'active' => ['sometimes', 'boolean'],
             'position' => ['nullable', 'integer', 'min:0', 'max:999'],
         ]);
+
+        if (! empty($validated['kitchen_station_id'])) {
+            $stationOk = KitchenStation::query()
+                ->where('id', (int) $validated['kitchen_station_id'])
+                ->where('restaurant_id', $shop->id)
+                ->exists();
+            if (! $stationOk) {
+                return ApiResponse::error(message: 'Selected kitchen station does not belong to this shop.', status: 422);
+            }
+        }
 
         $nextPosition = $validated['position'] ?? ((int) MenuCategory::query()->where('restaurant_id', $shop->id)->max('position') + 1);
 
         $category = MenuCategory::query()->create([
             'restaurant_id' => $shop->id,
+            'kitchen_station_id' => $validated['kitchen_station_id'] ?? null,
             'name' => trim($validated['name']),
             'image_url' => $validated['image_url'] ?? null,
             'active' => $validated['active'] ?? true,
             'position' => $nextPosition,
         ]);
 
-        $category->loadCount('foods');
+        $category->load('kitchenStation')->loadCount('foods');
 
         return ApiResponse::success(
             data: (new MenuCategoryResource($category))->resolve($request),
@@ -123,18 +137,30 @@ class CategoryController extends Controller
                     ->ignore($category->id),
             ],
             'image_url' => ['nullable', 'string', 'max:500'],
+            'kitchen_station_id' => ['nullable', 'integer', 'exists:kitchen_stations,id'],
             'active' => ['sometimes', 'boolean'],
             'position' => ['nullable', 'integer', 'min:0', 'max:999'],
         ]);
 
+        if (! empty($validated['kitchen_station_id'])) {
+            $stationOk = KitchenStation::query()
+                ->where('id', (int) $validated['kitchen_station_id'])
+                ->where('restaurant_id', $shop->id)
+                ->exists();
+            if (! $stationOk) {
+                return ApiResponse::error(message: 'Selected kitchen station does not belong to this shop.', status: 422);
+            }
+        }
+
         $category->update([
             'name' => trim($validated['name']),
+            'kitchen_station_id' => array_key_exists('kitchen_station_id', $validated) ? $validated['kitchen_station_id'] : $category->kitchen_station_id,
             'image_url' => array_key_exists('image_url', $validated) ? $validated['image_url'] : $category->image_url,
             'active' => $validated['active'] ?? $category->active,
             'position' => $validated['position'] ?? $category->position,
         ]);
 
-        $category->refresh()->loadCount('foods');
+        $category->refresh()->load('kitchenStation')->loadCount('foods');
 
         return ApiResponse::success(
             data: (new MenuCategoryResource($category))->resolve($request),

@@ -26,8 +26,8 @@ class CatalogSeederTest extends TestCase
         $this->assertSame(1, Restaurant::query()->count());
         $this->assertSame(1, Restaurant::query()->where('is_primary', true)->count());
         $this->assertSame(4, MenuCategory::query()->count());
-        $this->assertSame(12, Food::query()->count());
-        $this->assertSame(12, Food::query()->whereNotNull('image_url')->count());
+        $this->assertSame(13, Food::query()->count());
+        $this->assertSame(13, Food::query()->whereNotNull('image_url')->count());
         $this->assertSame(4, Coupon::query()->count());
         $this->assertSame(1, Deal::query()->count());
         $this->assertNotNull(ExchangeRate::current());
@@ -37,17 +37,17 @@ class CatalogSeederTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.slug', 'sovann-khmer-kitchen')
             ->assertJsonPath('data.isPrimary', true)
-            ->assertJsonCount(12, 'data.foods');
+            ->assertJsonCount(13, 'data.foods');
 
         $this->getJson('/api/v1/foods?per_page=24')
             ->assertOk()
-            ->assertJsonPath('meta.total', 12)
+            ->assertJsonPath('meta.total', 13)
             ->assertJsonPath('meta.per_page', 24)
             ->assertJsonPath('meta.total_pages', 1);
 
         $this->getJson('/api/v1/products?per_page=24')
             ->assertOk()
-            ->assertJsonPath('meta.total', 12);
+            ->assertJsonPath('meta.total', 13);
 
         $this->getJson('/api/v1/categories')
             ->assertOk()

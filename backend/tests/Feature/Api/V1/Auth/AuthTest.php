@@ -83,4 +83,48 @@ class AuthTest extends TestCase
             ->assertUnauthorized()
             ->assertJsonPath('success', false);
     }
+
+    public function test_issued_tokens_enforce_role_based_expiration(): void
+    {
+        $customer = User::factory()->create([
+            'email' => 'customer-exp@example.com',
+            'password' => '12345678',
+            'role' => UserRole::Customer,
+        ]);
+
+        $admin = User::factory()->create([
+            'email' => 'admin-exp@example.com',
+            'password' => '12345678',
+            'role' => UserRole::Admin,
+        ]);
+
+        $customerLogin = $this->postJson('/api/v1/auth/login', [
+            'email' => 'customer-exp@example.com',
+            'password' => '12345678',
+        ])->assertOk();
+
+        $adminLogin = $this->postJson('/api/v1/auth/login', [
+            'email' => 'admin-exp@example.com',
+            'password' => '12345678',
+        ])->assertOk();
+
+        $customerTokenRecord = $customer->tokens()->latest('id')->first();
+        $adminTokenRecord = $admin->tokens()->latest('id')->first();
+
+        $this->assertNotNull($customerTokenRecord?->expires_at);
+        $this->assertNotNull($adminTokenRecord?->expires_at);
+        $this->assertTrue($customerTokenRecord->expires_at->greaterThan(now()->addDays(6)));
+        $this->assertTrue($adminTokenRecord->expires_at->lessThanOrEqualTo(now()->addHours(12)->addMinute()));
+
+        $adminToken = $adminLogin->json('data.token');
+        $customerToken = $customerLogin->json('data.token');
+
+        $this->withToken($adminToken)->getJson('/api/v1/auth/me')->assertOk();
+
+        $this->travel(13)->hours();
+        $this->app['auth']->forgetGuards();
+
+        $this->withToken($adminToken)->getJson('/api/v1/auth/me')->assertUnauthorized();
+        $this->withToken($customerToken)->getJson('/api/v1/auth/me')->assertOk();
+    }
 }

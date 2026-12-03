@@ -43,6 +43,8 @@ class RevenueMetricsService
         $pending = OrderStatus::Pending->value;
         $delivered = OrderStatus::Delivered->value;
         $paid = PaymentStatus::Paid->value;
+        $partiallyPaid = PaymentStatus::PartiallyPaid->value;
+        $partiallyRefunded = PaymentStatus::PartiallyRefunded->value;
         $refunded = PaymentStatus::Refunded->value;
 
         $activeStatuses = sprintf(
@@ -61,26 +63,34 @@ class RevenueMetricsService
                 SUM(CASE WHEN status IN ({$activeStatuses}) THEN 1 ELSE 0 END) as active_orders,
                 SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as delivered_orders,
                 SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as cancelled_orders,
-                SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as refunded_orders,
+                SUM(CASE WHEN payment_status IN (?, ?) THEN 1 ELSE 0 END) as refunded_orders,
                 COALESCE(SUM(CASE WHEN status != ? AND payment_status != ? THEN subtotal ELSE 0 END), 0) as gross_sales,
                 COALESCE(SUM(CASE WHEN status != ? AND payment_status != ? THEN discount ELSE 0 END), 0) as total_discounts,
                 COALESCE(SUM(CASE WHEN status != ? AND payment_status != ? THEN delivery_fee ELSE 0 END), 0) as total_delivery_fees,
                 COALESCE(SUM(CASE WHEN status != ? AND payment_status != ? THEN service_fee ELSE 0 END), 0) as total_service_fees,
                 COALESCE(SUM(CASE WHEN status != ? AND payment_status != ? THEN total ELSE 0 END), 0) as booked_revenue,
-                COALESCE(SUM(CASE WHEN status != ? AND payment_status = ? THEN total ELSE 0 END), 0) as collected_revenue,
-                COALESCE(SUM(CASE WHEN payment_status = ? THEN COALESCE(refunded_amount, total) ELSE 0 END), 0) as refunded_amount
+                COALESCE(SUM(CASE
+                    WHEN status != ? AND payment_status IN (?, ?) THEN total
+                    WHEN status != ? AND payment_status = ? THEN (CASE WHEN COALESCE(paid_amount, 0) < total THEN COALESCE(paid_amount, 0) ELSE total END)
+                    ELSE 0 END), 0) as collected_revenue,
+                COALESCE(SUM(CASE
+                    WHEN payment_status = ? THEN COALESCE(refunded_amount, total)
+                    WHEN payment_status = ? THEN COALESCE(refunded_amount, 0)
+                    ELSE 0 END), 0) as refunded_amount
             ", [
                 $pending,
                 $delivered,
                 $cancelled,
+                $refunded, $partiallyRefunded,
+                $cancelled, $refunded,
+                $cancelled, $refunded,
+                $cancelled, $refunded,
+                $cancelled, $refunded,
+                $cancelled, $refunded,
+                $cancelled, $paid, $partiallyRefunded,
+                $cancelled, $partiallyPaid,
                 $refunded,
-                $cancelled, $refunded,
-                $cancelled, $refunded,
-                $cancelled, $refunded,
-                $cancelled, $refunded,
-                $cancelled, $refunded,
-                $cancelled, $paid,
-                $refunded,
+                $partiallyRefunded,
             ])
             ->first();
 

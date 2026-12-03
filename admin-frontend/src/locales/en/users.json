@@ -1,0 +1,15 @@
+{
+  "users.title": "Customers & Staff Accounts",
+  "users.subtitle": "View customer purchase totals and manage store staff or administrator roles.",
+  "users.add": "Add User",
+  "users.edit": "Edit User",
+  "users.searchPlaceholder": "Search name, email, or phone...",
+  "users.empty": "No users match your search.",
+  "users.colName": "Name",
+  "users.colEmail": "Email",
+  "users.colPhone": "Phone",
+  "users.colRole": "Role",
+  "users.colOrders": "Orders",
+  "users.colSpent": "Total Spent",
+  "users.passwordOptional": "New Password"
+}

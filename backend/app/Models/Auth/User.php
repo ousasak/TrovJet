@@ -2,14 +2,20 @@
 
 namespace App\Models\Auth;
 
+use App\Enums\Auth\StaffPermission;
+use App\Enums\Auth\StaffRole;
 use App\Enums\Auth\UserRole;
 use App\Models\Catalog\Restaurant;
 use App\Models\Customer\CustomerAddress;
+use App\Models\Delivery\Delivery;
+use App\Models\Delivery\DriverProfile;
+use App\Models\Loyalty\CustomerLoyaltyAccount;
 use App\Models\Order\Order;
 use Database\Factories\Auth\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
@@ -27,6 +33,8 @@ class User extends Authenticatable
         'email',
         'phone',
         'role',
+        'staff_role',
+        'permissions',
         'restaurant_id',
         'password',
     ];
@@ -53,8 +61,41 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'role' => UserRole::class,
+            'staff_role' => StaffRole::class,
+            'permissions' => 'array',
             'restaurant_id' => 'integer',
         ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function resolvedPermissions(): array
+    {
+        if (in_array($this->role, [UserRole::Admin, UserRole::RestaurantOwner], true)) {
+            return StaffPermission::allValues();
+        }
+
+        if ($this->role !== UserRole::RestaurantStaff) {
+            return [];
+        }
+
+        if (is_array($this->permissions)) {
+            return array_values(array_unique(array_map('strval', $this->permissions)));
+        }
+
+        $staffRole = $this->staff_role instanceof StaffRole
+            ? $this->staff_role
+            : ($this->staff_role !== null ? StaffRole::tryFrom((string) $this->staff_role) : null);
+
+        return StaffPermission::defaultsForStaffRole($staffRole);
+    }
+
+    public function hasPermission(StaffPermission|string $permission): bool
+    {
+        $perm = $permission instanceof StaffPermission ? $permission->value : $permission;
+
+        return in_array($perm, $this->resolvedPermissions(), true);
     }
 
     public function isAdmin(): bool
@@ -97,5 +138,20 @@ class User extends Authenticatable
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class)->latest('placed_at');
+    }
+
+    public function driverProfile(): HasOne
+    {
+        return $this->hasOne(DriverProfile::class);
+    }
+
+    public function assignedDeliveries(): HasMany
+    {
+        return $this->hasMany(Delivery::class, 'driver_user_id');
+    }
+
+    public function loyaltyAccounts(): HasMany
+    {
+        return $this->hasMany(CustomerLoyaltyAccount::class);
     }
 }

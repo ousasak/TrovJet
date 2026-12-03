@@ -19,7 +19,18 @@ class OrderQueryService
     public function paginateForConsole(Request $request, ?User $actor = null): LengthAwarePaginator
     {
         $query = Order::query()
-            ->with(['restaurant', 'user', 'items', 'statusHistories'])
+            ->with([
+                'restaurant',
+                'user',
+                'items',
+                'statusHistories',
+                'kitchenTicket.items.station',
+                'payments',
+                'refundRequests',
+                'diningSession.primaryTable',
+                'diningTable',
+                'originTable',
+            ])
             ->latest('placed_at');
 
         if ($actor !== null && $actor->role === UserRole::RestaurantOwner) {

@@ -4,8 +4,10 @@ namespace App\Providers;
 
 use App\Models\Catalog\Restaurant;
 use App\Models\Order\Order;
+use App\Models\Table\DiningTable;
 use App\Policies\Catalog\RestaurantPolicy;
 use App\Policies\Order\OrderPolicy;
+use App\Policies\Table\DiningTablePolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -23,6 +25,7 @@ class AppServiceProvider extends ServiceProvider
     {
         Gate::policy(Restaurant::class, RestaurantPolicy::class);
         Gate::policy(Order::class, OrderPolicy::class);
+        Gate::policy(DiningTable::class, DiningTablePolicy::class);
 
         RateLimiter::for('auth-login', function (Request $request): array {
             $identifier = strtolower(trim((string) ($request->input('identifier') ?? $request->input('email') ?? '')));

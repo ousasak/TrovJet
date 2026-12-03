@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Enums\Auth\UserRole;
 use App\Enums\Catalog\RestaurantKind;
+use App\Enums\Inventory\StockDeductionEvent;
 use App\Enums\Order\PaymentMethod;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -47,6 +48,18 @@ class UpdateShopSettingsRequest extends FormRequest
             'delivery_enabled' => ['sometimes', 'boolean'],
             'pickup_enabled' => ['sometimes', 'boolean'],
             'pos_enabled' => ['sometimes', 'boolean'],
+            'dine_in_enabled' => ['sometimes', 'boolean'],
+            'auto_assign_driver' => ['sometimes', 'boolean'],
+            'delivery_max_active_per_driver' => ['sometimes', 'integer', 'min:1', 'max:20'],
+            'default_delivery_eta_minutes' => ['sometimes', 'integer', 'min:5', 'max:180'],
+            'loyalty_enabled' => ['sometimes', 'boolean'],
+            'promotions_allow_stacking' => ['sometimes', 'boolean'],
+            'driver_share_location_live' => ['sometimes', 'boolean'],
+            'allow_negative_stock' => ['sometimes', 'boolean'],
+            'block_order_on_insufficient_stock' => ['sometimes', 'boolean'],
+            'auto_deduct_on_order' => ['sometimes', 'boolean'],
+            'stock_deduction_event' => ['sometimes', 'string', Rule::enum(StockDeductionEvent::class)],
+            'tax_rate_percent' => ['sometimes', 'numeric', 'min:0', 'max:50'],
             'delivery_minutes' => ['nullable', 'integer', 'min:1', 'max:180'],
             'delivery_fee' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'free_delivery_threshold' => ['nullable', 'numeric', 'min:0', 'max:1000'],

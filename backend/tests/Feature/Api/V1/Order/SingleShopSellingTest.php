@@ -23,14 +23,14 @@ class SingleShopSellingTest extends TestCase
         $this->seed(SingleShopSeeder::class);
 
         $this->assertSame(1, Restaurant::query()->where('slug', 'sovann-khmer-kitchen')->count());
-        $this->assertSame(12, Food::query()->whereHas('restaurant', fn ($q) => $q->where('slug', 'sovann-khmer-kitchen'))->count());
+        $this->assertSame(13, Food::query()->whereHas('restaurant', fn ($q) => $q->where('slug', 'sovann-khmer-kitchen'))->count());
         $this->assertSame(3, Order::query()->count());
 
         $this->getJson('/api/v1/restaurants/sovann-khmer-kitchen')
             ->assertOk()
             ->assertJsonPath('data.slug', 'sovann-khmer-kitchen')
             ->assertJsonPath('data.isPrimary', true)
-            ->assertJsonCount(12, 'data.foods')
+            ->assertJsonCount(13, 'data.foods')
             ->assertJsonPath('data.menuCategories', [
                 'Signature Khmer',
                 'Noodles & Soups',

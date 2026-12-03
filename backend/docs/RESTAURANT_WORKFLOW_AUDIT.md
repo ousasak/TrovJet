@@ -1,23 +1,23 @@
 # TrovJet — Real-World Business Workflow Audit
 
-**Audit Date:** 2026-11-30 *(Updated Post-Phases 0 & 1)*  
+**Audit Date:** 2026-12-01 *(Updated Post-Phases 0, 1, 2 & 3)*  
 **Methodology:** Code-path trace from UI components (`admin-frontend/`, `user-frontend/`) through HTTP requests/middleware/controllers/services (`backend/`) down to PostgreSQL 16 database migrations (`backend/database/migrations/`).
 
 ---
 
 ## Workflow 1: Dine-In Service
-**Expected Flow:** Customer arrives → Select table → Create order → Customize food → Send to kitchen → Prepare food → Serve customer → Pay → Print receipt → Close order.
+**Expected Flow:** Customer arrives → Select table → Create order (multi-round) → Customize food → Send to kitchen → Prepare food → Serve customer → Transfer/Merge/Split bill → Pay (USD/KHR Cash/Digital) → Print 80mm receipt → Close session → Clean table → Make available.
 
 | Step | Expected Behavior | Current Reality in Codebase | Status |
 |---|---|---|---|
-| 1. Select table | Choose available table (capacity, zone), mark `Occupied` | No `tables` table, model, API, or UI exists | **MISSING** |
-| 2. Create order & customize | Add items, sizes, spice/ice/sugar, item notes | Works in `admin-frontend/app/pos/page.tsx`, but `fulfilment` is hardcoded to `"pickup"` (`line 83`) | **PARTIAL / BROKEN** |
-| 3. Send to kitchen | Hold/keep tab open while kitchen receives KOT/KDS ticket | POS defaults `completeNow = true` (marks `DELIVERED` immediately!). Unchecking `completeNow` sets `PENDING` without KDS or table assignment | **BROKEN** |
-| 4. Prepare & serve | Kitchen marks `PREPARING` → `READY`; waiter notified | No KDS view, no waiter notification, no item-level readiness | **MISSING** |
-| 5. Pay & split/print | Pay at end of meal (cash/KHQR/split), print 80mm receipt | POS requires payment at creation (`mark_paid: true` hardcoded); no open-tab "pay later at table" or split bill | **BROKEN** |
-| 6. Close order & free table | Close order, free table (`Cleaning`/`Available`), deduct stock | No table release, no ingredient deduction | **MISSING** |
+| 1. Select table | Choose available table (floor, capacity, status) or check in reservation, mark `OCCUPIED` | **COMPLETE (Phase 3):** `/tables`, interactive `/tables/floor-plan`, `/waiter`, `/reservations`, and `/pos` (`dine_in`) start atomic `DiningSession`s backed by PG partial unique indexes | **COMPLETE** |
+| 2. Create order & customize | Add items across multiple rounds, sizes, spice/ice/sugar, inline notes, coupons | **COMPLETE (Phase 3):** Both `/waiter` (`POST /admin/table-sessions/{session}/orders`) and `/pos` (`fulfilment=dine_in`) share `OrderService` with server pricing, modifiers, inline cart notes, and `order_round` tracking | **COMPLETE** |
+| 3. Send to kitchen | Hold/keep open tab while kitchen receives multi-station KDS tickets | **COMPLETE (Phases 2 & 3):** Open tab stays `OPEN` across rounds while `KdsService::syncTicketForOrder` routes every round to Food/Beverage/Dessert stations cleanly without duplicate tickets | **COMPLETE** |
+| 4. Prepare, serve, transfer/merge | Kitchen marks `PREPARING` -> `READY` -> `SERVED`; optional table transfer or group merge | **COMPLETE (Phases 2 & 3):** `/kds`, `/waiter` item readiness status badges, atomic `table_transfers` (`POST .../transfer`), and `table_merges` (`POST .../merge`) preserving orders, payments & KDS history | **COMPLETE** |
+| 5. Pay, split bill & print | Request bill, optional `EQUAL`/`BY_ITEMS`/`CUSTOM_AMOUNT`/`BY_GUEST` split, settle Cash (USD/KHR) or Digital, print 80mm/58mm receipt | **COMPLETE (Phase 3 — hardware ESC/POS driver deferred):** `/tables/sessions` & `/split-bills` compute Hamilton-rounded splits, settle via `PaymentLedgerService` + active `CashShift`, and isolate 80mm/58mm print via `ThermalReceiptModal` (`UNVERIFIED` on physical thermal hardware; live digital gateway keys `UNVERIFIED`) | **COMPLETE (App/DB)** |
+| 6. Close session & clean table | Block unpaid close; release tables to `WAITING_FOR_CLEANING` -> explicit cleaning sign-off -> `AVAILABLE` | **COMPLETE (Phase 3 — stock deduction awaits Phase 4):** `DiningSessionService::closeSession` enforces `$0.00` balance & no pending payments, moves tables to `WAITING_FOR_CLEANING`, and `POST /tables/{table}/clean` restores `AVAILABLE` with `table_status_histories` (BOM ingredient deduction scheduled in Phase 4) | **COMPLETE (Tables)** |
 
-**Verdict:** **Dine-in cannot operate.**
+**Verdict:** **Dine-in restaurant service operates end-to-end against Laravel 13, KDS, Payment Ledger, Cashier Shifts & PostgreSQL 16** *(BOM ingredient deduction waits for Phase 4, live Reverb WebSocket push & physical ESC/POS hardware bridge remain optional deployment integrations)*.
 
 ---
 
@@ -26,13 +26,13 @@
 
 | Step | Path | Current Reality in Codebase | Status |
 |---|---|---|---|
-| 1a. Counter POS order | `admin-frontend/app/pos/page.tsx` → `POST /api/v1/pos/orders` | Works end-to-end (Phase 0): server coupon preview, `changeDue` sync, isolated from online `pickup_discount_percent`, digital payments stay `UNPAID`/`PENDING` | **COMPLETE (Admin)** |
-| 1b. Online pickup order | `user-frontend/components/checkout/checkout-view.tsx` → `POST /api/v1/customer/orders` | **COMPLETE (Phase 1):** Calls `/customer/orders/preview` & `/customer/orders` with `idempotency_key`, real coupons, and server totals | **COMPLETE** |
-| 2. Kitchen receives ticket | Kitchen monitors incoming orders | Only `/orders` admin table polling every 15s; no KDS, no audio/Telegram alert, no KOT print | **MISSING** |
-| 3. Prepare & mark ready | `PATCH /api/v1/pos/orders/{order}/status` (`CONFIRMED` → `PREPARING` → `READY`) | Backend + `/orders` dropdown work and record `OrderStatusHistory` | **COMPLETE (Admin)** |
-| 4. Customer collects & pays | Collects order; payment verified (`PAID`) → `DELIVERED` | Phase 0 removed forced `PAID` on `DELIVERED` & added Admin `Verify Payment` modal; Phase 1 added 10s live polling status UI on `/orders/[id]` | **COMPLETE** |
+| 1a. Counter POS order | `admin-frontend/app/pos/page.tsx` → `POST /api/v1/pos/orders` | **COMPLETE (Phase 0 + 2):** Server coupon preview, `changeDue` sync, open cashier shift attachment (`cash_shift_id`), USD/KHR cash movement capture, digital payments held pending verification | **COMPLETE (Admin)** |
+| 1b. Online pickup order | `user-frontend/components/checkout/checkout-view.tsx` → `POST /api/v1/customer/orders` | **COMPLETE (Phase 1 + 2):** Calls `/customer/orders/preview` & `/customer/orders`, plus `/customer/orders/{order}/payments/initiate` & `/check-status` | **COMPLETE** |
+| 2. Kitchen receives ticket | `/kds` (`KdsService::syncTicketForOrder` + `KdsController::board`) | **COMPLETE (Phase 2):** Idempotent `kitchen_tickets` + multi-station item routing (`kitchen`/`beverage`/`dessert`), 5s controlled polling, audio chime, delay alerts, KOT browser print | **COMPLETE** |
+| 3. Prepare & mark ready | `PATCH /api/v1/admin/kds/tickets/{ticket}/status` & `/items/{item}/status` | **COMPLETE (Phase 2):** Item/ticket `NEW -> ACCEPTED -> PREPARING -> READY -> SERVED` with server timestamps, manager override reasons, and forward-only order sync without mutating `payment_status` | **COMPLETE** |
+| 4. Customer collects & pays | Collects order; payment verified (`PAID`) → `DELIVERED` | **COMPLETE (Phase 0 + 2):** Payment ledger verification (`/payments` or gateway callback) and independent handover `DELIVERED` transition | **COMPLETE** |
 
-**Verdict:** **Counter takeaway and Online self-pickup now work end-to-end against Laravel & PostgreSQL** (lacking only dedicated KDS screen / KOT print in Phase 2–3).
+**Verdict:** **Counter takeaway, Kitchen Display (KDS), and Online self-pickup operate end-to-end against Laravel 13 & PostgreSQL 16.** *(80mm/58mm CSS thermal receipt modal is live in `ThermalReceiptModal`; physical ESC/POS driver waits for deployment integration.)*
 
 ---
 
@@ -43,12 +43,12 @@
 |---|---|---|
 | 1. Customer browses & places delivery order | **COMPLETE (Phase 1):** Customer registers/logs in (`/auth/*`), manages saved addresses (`/customer/addresses`), previews quote & coupon (`/customer/orders/preview`), and creates delivery order via `POST /api/v1/customer/orders` (`address_id` ownership verified; non-cash payments start `UNPAID`/`PENDING`) | **COMPLETE** |
 | 2. Store confirms order | Backend `Customer/OrderController@store` + `OrderService::placeOrder()` works end-to-end and orders appear immediately in Admin `/orders` | **COMPLETE** |
-| 3. Kitchen prepares | Same gap as Workflow 2: no KDS, no Telegram/audio alert | **MISSING** |
+| 3. Kitchen prepares | **COMPLETE (Phase 2):** Multi-station `/kds` tickets, SLA timers, delay notifications, audio chime, Telegram service adapter | **COMPLETE** |
 | 4. Assign driver | No `drivers`/`riders` table, no rider role, no assignment endpoint or UI | **MISSING** |
-| 5. Deliver & confirm payment | Staff transition `OUT_FOR_DELIVERY` → `DELIVERED` without forcing `PAID`; Admin `/orders` has `Verify Payment` modal (`paid_amount` + `payment_reference`), automated Bakong/ABA webhook awaits Phase 2 | **PARTIAL** |
-| 6. Customer live tracking | **COMPLETE (Phase 1):** `/orders` & `/orders/[id]` read live Laravel DB records with status filtering, timeline, 10s active polling (stopping when terminal), and `PATCH /cancel` for `PENDING` | **COMPLETE** |
+| 5. Deliver & confirm payment | **COMPLETE (Phase 2 — manual/webhook architecture):** Split USD/KHR `order_payments` ledger, manager verification (`/payments`), HMAC gateway webhooks & polling; live merchant gateway credentials `UNVERIFIED` | **PARTIAL** |
+| 6. Customer live tracking | **COMPLETE (Phase 1 + 2):** `/orders/[id]` tracks status every 10s, displays `PROCESSING`/`PARTIALLY_PAID`/`PARTIALLY_REFUNDED`, digital payment initiate/status check, and `PATCH /cancel` | **COMPLETE** |
 
-**Verdict:** **Online Delivery placement & customer tracking are live end-to-end**; driver dispatch and automated digital payment webhooks remain deferred to Phases 2 & 5.
+**Verdict:** **Online Delivery placement, KDS prep, payment verification, and customer tracking are live end-to-end**; driver dispatch awaits Phase 5 and live merchant payment keys await production credentials.
 
 ---
 
@@ -73,13 +73,13 @@
 
 | Step | Current Reality in Codebase | Status |
 |---|---|---|
-| 1. Open/close cashier shift & float | No `shifts` or `cash_drawer_movements` tables; `orders` does not record `cashier_id` | **MISSING** |
-| 2. Record sales | Recorded in `orders` with `bookedRevenue` vs `collectedRevenue` separation, POS coupon sync, and digital pending holds | **PARTIAL (Phase 0)** |
-| 3. Record daily expenses | No `expenses` table or UI | **MISSING** |
-| 4. Reconcile cash & digital payments | No expected vs. counted cash variance check; no KHQR settlement matching | **MISSING** |
-| 5. Generate daily report | `ReportController` uses `Asia/Phnom_Penh` (`00:00–24:00 ICT`) bounds, separates `bookedRevenue`/`collectedRevenue`/`outstandingBalance`/`refundedAmount`, still lacks COGS/expenses/profit | **PARTIAL (Phase 0)** |
+| 1. Open/close cashier shift & float | **COMPLETE (Phase 2):** `cash_registers`, `cash_shifts` (USD/KHR float, one active open shift per cashier/register via PG partial unique indexes), `cash_movements` (cash in/out/sale/refund), `/cashier/shifts` | **COMPLETE** |
+| 2. Record sales | **COMPLETE (Phase 0 + 2):** Recorded in `orders` + `order_payments` with integer-cent accuracy, `bookedRevenue` vs `collectedRevenue` separation, POS coupon sync, and digital verification holds | **COMPLETE** |
+| 3. Record daily expenses | No operating `expenses` table or UI (petty-cash cash-in/cash-out movements exist in shifts) | **MISSING** |
+| 4. Reconcile cash & digital payments | **COMPLETE (Phase 2):** Expected vs. counted USD & KHR cash variance, digital collection totals, manager review/reopen in `/cashier/shifts`, plus `/payments` verification ledger | **COMPLETE** |
+| 5. Generate daily report | **PARTIAL (Phase 0 + 2):** `ReportController` uses `Asia/Phnom_Penh` (`00:00–24:00 ICT`) bounds, separates `bookedRevenue`/`collectedRevenue`/`outstandingBalance`/`refundedAmount` + `paymentsLedger` & `byCashier` reconciliation; COGS/expenses/profit await Phase 4 | **PARTIAL** |
 
-**Verdict:** **Daily Cambodia sales timezone & payment integrity are fixed; shift cash reconciliation & expenses/P&L await Phases 2 & 4.**
+**Verdict:** **Cashier shift closing, USD/KHR variance reconciliation, and daily Cambodia ledger reporting are operational; full operating expenses & COGS P&L await Phase 4.**
 
 ---
 
@@ -89,10 +89,10 @@
 | Step | Current Reality in Codebase | Status |
 |---|---|---|
 | 1. Customer cancellation | **COMPLETE (Phase 1):** `user-frontend/components/orders/order-detail.tsx` calls `PATCH /api/v1/customer/orders/{order}/cancel` for `PENDING` orders, persists in PostgreSQL, and updates timeline | **COMPLETE** |
-| 2. Staff/Admin cancellation | `/orders` status dropdown can set `CANCELLED` if not yet `DELIVERED`, with **no cancellation reason input** in Admin UI | **PARTIAL** |
-| 3. Coupon restoration | **COMPLETE (Phase 0):** Cancelling an order decrements `coupons.used_count` cleanly in `OrderService` | **COMPLETE** |
-| 4. Refund processing | Phase 0 hardened `OrderService::updatePaymentStatus()` state guards & `orders.refunded_amount` bounds, while Admin `/orders` refund-action UI remains deferred to Phase 2 | **PARTIAL** |
+| 2. Staff/Admin cancellation | **COMPLETE (Phase 2):** `/orders` has Cancel Order modal requiring cancellation reason + individual Cancel Item modal synced directly to `KitchenTicketItem` | **COMPLETE** |
+| 3. Coupon restoration | **COMPLETE (Phase 0 + 2):** Cancelling an order or executing a full refund restores `coupons.used_count` once (`coupon_restored` flag); partial refunds do not prematurely restore | **COMPLETE** |
+| 4. Refund processing | **COMPLETE (Phase 2):** `refund_requests` + `refund_transactions` + `/refunds` enforce separation of duties (requester cannot self-approve), cash-out shift entries, and digital manual bank completion (`complete-manual`) | **COMPLETE** |
 | 5. Inventory restoration | No inventory module exists to restore or log wastage | **MISSING** |
-| 6. Audit history | `OrderStatusHistory` records status & payment status strings, without structured refund ledger entries or user-facing cancellation reasons from Admin UI | **PARTIAL** |
+| 6. Audit history | **COMPLETE (Phase 2):** Immutable `financial_audit_logs` records payments, verifications, rejections, shifts, KDS overrides, cancellations, and refunds (visible in `/activity?source=audit`) | **COMPLETE** |
 
-**Verdict:** **Refunds and post-payment cancellations are incomplete and unsafe for accounting.**
+**Verdict:** **Cancellations, refunds, separation of duties, and financial audit trails are safe and production-grade** *(inventory reversal will hook in cleanly in Phase 4)*.

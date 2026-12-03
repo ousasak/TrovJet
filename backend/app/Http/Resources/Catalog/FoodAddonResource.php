@@ -18,6 +18,7 @@ class FoodAddonResource extends JsonResource
     {
         return [
             'id' => $this->key,
+            'dbId' => $this->id,
             'name' => $this->name,
             'price' => (float) $this->price,
         ];

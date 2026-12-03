@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Enums\Auth\StaffPermission;
+use App\Enums\Auth\StaffRole;
 use App\Enums\Auth\UserRole;
 use App\Enums\Order\OrderStatus;
 use App\Http\Controllers\Controller;
@@ -79,16 +81,22 @@ class UserController extends Controller
             'email' => ['required', 'email', 'max:160', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'max:32'],
             'role' => ['required', 'string', Rule::enum(UserRole::class)],
+            'staff_role' => ['nullable', 'string', Rule::enum(StaffRole::class)],
+            'permissions' => ['nullable', 'array'],
+            'permissions.*' => ['string', Rule::in(StaffPermission::allValues())],
             'restaurant_id' => ['nullable', 'integer', 'exists:restaurants,id'],
             'password' => ['required', 'string', 'min:8', 'max:100'],
         ]);
 
+        $isStaff = $validated['role'] === UserRole::RestaurantStaff->value;
         $user = User::query()->create([
             'name' => trim($validated['name']),
             'email' => strtolower(trim($validated['email'])),
             'phone' => $validated['phone'] ?? null,
             'role' => $validated['role'],
-            'restaurant_id' => $validated['role'] === UserRole::RestaurantStaff->value
+            'staff_role' => $isStaff ? ($validated['staff_role'] ?? null) : null,
+            'permissions' => $isStaff && array_key_exists('permissions', $validated) ? $validated['permissions'] : null,
+            'restaurant_id' => $isStaff
                 ? ($validated['restaurant_id'] ?? null)
                 : null,
             'email_verified_at' => now(),
@@ -115,6 +123,9 @@ class UserController extends Controller
             'name' => ['required', 'string', 'min:2', 'max:120'],
             'phone' => ['nullable', 'string', 'max:32'],
             'role' => ['required', 'string', Rule::enum(UserRole::class)],
+            'staff_role' => ['nullable', 'string', Rule::enum(StaffRole::class)],
+            'permissions' => ['nullable', 'array'],
+            'permissions.*' => ['string', Rule::in(StaffPermission::allValues())],
             'restaurant_id' => ['nullable', 'integer', 'exists:restaurants,id'],
             'password' => ['nullable', 'string', 'min:8', 'max:100'],
         ]);
@@ -134,8 +145,18 @@ class UserController extends Controller
 
         if ($validated['role'] !== UserRole::RestaurantStaff->value) {
             $updates['restaurant_id'] = null;
-        } elseif (array_key_exists('restaurant_id', $validated)) {
-            $updates['restaurant_id'] = $validated['restaurant_id'];
+            $updates['staff_role'] = null;
+            $updates['permissions'] = null;
+        } else {
+            if (array_key_exists('restaurant_id', $validated)) {
+                $updates['restaurant_id'] = $validated['restaurant_id'];
+            }
+            if (array_key_exists('staff_role', $validated)) {
+                $updates['staff_role'] = $validated['staff_role'];
+            }
+            if (array_key_exists('permissions', $validated)) {
+                $updates['permissions'] = $validated['permissions'];
+            }
         }
 
         if (filled($validated['password'] ?? null)) {

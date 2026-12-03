@@ -5,7 +5,22 @@ namespace App\Models\Catalog;
 use App\Enums\Catalog\RestaurantKind;
 use App\Enums\Catalog\RestaurantStatus;
 use App\Models\Auth\User;
+use App\Models\Inventory\Expense;
+use App\Models\Inventory\ExpenseCategory;
+use App\Models\Inventory\Ingredient;
+use App\Models\Inventory\IngredientCategory;
+use App\Models\Inventory\InventoryLocation;
+use App\Models\Inventory\PurchaseOrder;
+use App\Models\Inventory\Recipe;
+use App\Models\Inventory\Supplier;
+use App\Models\Kds\KitchenStation;
+use App\Models\Order\CashRegister;
+use App\Models\Order\CashShift;
 use App\Models\Order\Order;
+use App\Models\Table\DiningSession;
+use App\Models\Table\DiningTable;
+use App\Models\Table\RestaurantFloor;
+use App\Models\Table\TableReservation;
 use Database\Factories\Catalog\RestaurantFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -46,6 +61,18 @@ class Restaurant extends Model
         'delivery_enabled',
         'pickup_enabled',
         'pos_enabled',
+        'dine_in_enabled',
+        'auto_assign_driver',
+        'delivery_max_active_per_driver',
+        'default_delivery_eta_minutes',
+        'loyalty_enabled',
+        'promotions_allow_stacking',
+        'driver_share_location_live',
+        'allow_negative_stock',
+        'block_order_on_insufficient_stock',
+        'auto_deduct_on_order',
+        'stock_deduction_event',
+        'tax_rate_percent',
         'accepts_vouchers',
         'free_delivery_first_order',
         'promotion',
@@ -95,6 +122,17 @@ class Restaurant extends Model
             'delivery_enabled' => 'boolean',
             'pickup_enabled' => 'boolean',
             'pos_enabled' => 'boolean',
+            'dine_in_enabled' => 'boolean',
+            'auto_assign_driver' => 'boolean',
+            'delivery_max_active_per_driver' => 'integer',
+            'default_delivery_eta_minutes' => 'integer',
+            'loyalty_enabled' => 'boolean',
+            'promotions_allow_stacking' => 'boolean',
+            'driver_share_location_live' => 'boolean',
+            'allow_negative_stock' => 'boolean',
+            'block_order_on_insufficient_stock' => 'boolean',
+            'auto_deduct_on_order' => 'boolean',
+            'tax_rate_percent' => 'float',
             'accepts_vouchers' => 'boolean',
             'free_delivery_first_order' => 'boolean',
             'pickup_discount_percent' => 'integer',
@@ -145,6 +183,81 @@ class Restaurant extends Model
     public function deals(): HasMany
     {
         return $this->hasMany(Deal::class);
+    }
+
+    public function kitchenStations(): HasMany
+    {
+        return $this->hasMany(KitchenStation::class)->orderBy('sort_order');
+    }
+
+    public function cashRegisters(): HasMany
+    {
+        return $this->hasMany(CashRegister::class);
+    }
+
+    public function cashShifts(): HasMany
+    {
+        return $this->hasMany(CashShift::class)->latest('opened_at');
+    }
+
+    public function floors(): HasMany
+    {
+        return $this->hasMany(RestaurantFloor::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function diningTables(): HasMany
+    {
+        return $this->hasMany(DiningTable::class)->orderBy('table_number')->orderBy('id');
+    }
+
+    public function diningSessions(): HasMany
+    {
+        return $this->hasMany(DiningSession::class)->latest('started_at');
+    }
+
+    public function reservations(): HasMany
+    {
+        return $this->hasMany(TableReservation::class)->orderBy('starts_at');
+    }
+
+    public function inventoryLocations(): HasMany
+    {
+        return $this->hasMany(InventoryLocation::class)->orderByDesc('is_default')->orderBy('id');
+    }
+
+    public function ingredientCategories(): HasMany
+    {
+        return $this->hasMany(IngredientCategory::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function ingredients(): HasMany
+    {
+        return $this->hasMany(Ingredient::class)->orderBy('name');
+    }
+
+    public function suppliers(): HasMany
+    {
+        return $this->hasMany(Supplier::class)->orderBy('name');
+    }
+
+    public function purchaseOrders(): HasMany
+    {
+        return $this->hasMany(PurchaseOrder::class)->latest('order_date')->latest('id');
+    }
+
+    public function recipes(): HasMany
+    {
+        return $this->hasMany(Recipe::class)->orderBy('name');
+    }
+
+    public function expenseCategories(): HasMany
+    {
+        return $this->hasMany(ExpenseCategory::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function expenses(): HasMany
+    {
+        return $this->hasMany(Expense::class)->latest('expense_date')->latest('id');
     }
 
     /**

@@ -14,9 +14,12 @@ use App\Models\Catalog\Coupon;
 use App\Models\Catalog\Food;
 use App\Models\Catalog\MenuCategory;
 use App\Models\Catalog\Restaurant;
+use App\Models\Inventory\Ingredient;
+use App\Models\Inventory\PurchaseOrder;
 use App\Models\Order\Order;
 use App\Models\Order\OrderItem;
 use App\Services\Catalog\CurrentShopService;
+use App\Services\Inventory\InventoryReportingService;
 use App\Services\Order\RevenueMetricsService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -94,6 +97,40 @@ class DashboardController extends Controller
             $ordersByStatus[$case->value] = (clone $orderBase)->where('status', $case->value)->count();
         }
 
+        $inventorySummary = [
+            'totalIngredients' => 0,
+            'lowStockIngredients' => 0,
+            'outOfStockIngredients' => 0,
+            'inventoryValuationUsd' => 0.0,
+            'pendingPurchaseOrders' => 0,
+        ];
+        if ($shop !== null) {
+            $activeIngs = Ingredient::query()
+                ->where('restaurant_id', $shop->id)
+                ->where('status', 'ACTIVE')
+                ->get(['current_stock', 'reserved_stock', 'minimum_stock', 'reorder_level', 'average_unit_cost']);
+            $inventorySummary['totalIngredients'] = $activeIngs->count();
+            foreach ($activeIngs as $ing) {
+                $avail = $ing->availableStock();
+                if ($avail <= 0) {
+                    $inventorySummary['outOfStockIngredients']++;
+                } elseif (max((float) $ing->minimum_stock, (float) $ing->reorder_level) > 0 && $avail <= max((float) $ing->minimum_stock, (float) $ing->reorder_level)) {
+                    $inventorySummary['lowStockIngredients']++;
+                }
+                if ((float) $ing->current_stock > 0 && $ing->average_unit_cost !== null) {
+                    $inventorySummary['inventoryValuationUsd'] = round($inventorySummary['inventoryValuationUsd'] + ((float) $ing->current_stock * (float) $ing->average_unit_cost), 2);
+                }
+            }
+            $inventorySummary['pendingPurchaseOrders'] = PurchaseOrder::query()
+                ->where('restaurant_id', $shop->id)
+                ->whereIn('status', ['DRAFT', 'SUBMITTED'])
+                ->count();
+        }
+
+        $profitSummary = $shop !== null && $request->user() !== null
+            ? app(InventoryReportingService::class)->getProfitReport($request->user(), ['restaurant_slug' => $shop->slug])['summary']
+            : null;
+
         return ApiResponse::success(
             data: [
                 'timezone' => $tz,
@@ -145,6 +182,8 @@ class DashboardController extends Controller
                 'coupons' => Coupon::query()->active()->count(),
                 'users' => User::query()->count(),
                 'customers' => User::query()->where('role', UserRole::Customer->value)->count(),
+                'inventory' => $inventorySummary,
+                'profitSummary' => $profitSummary,
             ],
             message: 'Admin dashboard overview loaded',
         );

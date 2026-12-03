@@ -4,6 +4,7 @@ namespace App\Services\Auth;
 
 use App\Enums\Auth\UserRole;
 use App\Models\Auth\User;
+use Carbon\CarbonInterface;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\Hash;
 
@@ -11,7 +12,7 @@ class AuthService
 {
     /**
      * @param  array{name: string, email: string, phone?: ?string, password: string, device_name?: ?string}  $data
-     * @return array{user: User, token: string}
+     * @return array{user: User, token: string, expiresAt: CarbonInterface}
      */
     public function register(array $data): array
     {
@@ -23,16 +24,21 @@ class AuthService
             'password' => $data['password'],
         ]);
 
-        $token = $user->createToken($data['device_name'] ?? 'api-client')->plainTextToken;
+        $expiresAt = $this->resolveTokenExpiration($user);
+        $token = $user->createToken(
+            name: $data['device_name'] ?? 'api-client',
+            expiresAt: $expiresAt,
+        )->plainTextToken;
 
         return [
             'user' => $user,
             'token' => $token,
+            'expiresAt' => $expiresAt,
         ];
     }
 
     /**
-     * @return array{user: User, token: string}
+     * @return array{user: User, token: string, expiresAt: CarbonInterface}
      *
      * @throws AuthenticationException
      */
@@ -51,11 +57,16 @@ class AuthService
             throw new AuthenticationException('Invalid credentials');
         }
 
-        $token = $user->createToken($deviceName)->plainTextToken;
+        $expiresAt = $this->resolveTokenExpiration($user);
+        $token = $user->createToken(
+            name: $deviceName,
+            expiresAt: $expiresAt,
+        )->plainTextToken;
 
         return [
             'user' => $user,
             'token' => $token,
+            'expiresAt' => $expiresAt,
         ];
     }
 
@@ -85,6 +96,17 @@ class AuthService
     public function changePassword(User $user, string $newPassword): void
     {
         $user->forceFill(['password' => $newPassword])->save();
+    }
+
+    private function resolveTokenExpiration(User $user): CarbonInterface
+    {
+        $role = $user->role instanceof UserRole ? $user->role : UserRole::tryFrom((string) $user->role);
+
+        if ($role === UserRole::Customer) {
+            return now()->addDays(7);
+        }
+
+        return now()->addHours(12);
     }
 
     /**

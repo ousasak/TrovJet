@@ -2,6 +2,7 @@
 
 namespace App\Models\Catalog;
 
+use App\Models\Kds\KitchenStation;
 use Database\Factories\Catalog\MenuCategoryFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -19,6 +20,7 @@ class MenuCategory extends Model
      */
     protected $fillable = [
         'restaurant_id',
+        'kitchen_station_id',
         'name',
         'image_url',
         'active',
@@ -44,6 +46,11 @@ class MenuCategory extends Model
     public function restaurant(): BelongsTo
     {
         return $this->belongsTo(Restaurant::class);
+    }
+
+    public function kitchenStation(): BelongsTo
+    {
+        return $this->belongsTo(KitchenStation::class);
     }
 
     public function foods(): HasMany

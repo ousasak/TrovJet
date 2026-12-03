@@ -19,6 +19,7 @@ class SaveFoodRequest extends FormRequest
     {
         return [
             'menu_category_id' => ['required', 'integer', 'exists:menu_categories,id'],
+            'kitchen_station_id' => ['nullable', 'integer', 'exists:kitchen_stations,id'],
             'name' => ['required', 'string', 'min:2', 'max:140'],
             'sku' => ['nullable', 'string', 'max:64'],
             'description' => ['nullable', 'string', 'max:1000'],
@@ -28,6 +29,7 @@ class SaveFoodRequest extends FormRequest
             'image_url' => ['nullable', 'string', 'max:500'],
             'popular' => ['sometimes', 'boolean'],
             'available' => ['sometimes', 'boolean'],
+            'is_combo' => ['sometimes', 'boolean'],
             'prep_minutes' => ['nullable', 'integer', 'min:1', 'max:180'],
             'position' => ['nullable', 'integer', 'min:0', 'max:9999'],
             'option_groups' => ['nullable', 'array'],

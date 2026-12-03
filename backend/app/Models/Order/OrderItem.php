@@ -3,8 +3,13 @@
 namespace App\Models\Order;
 
 use App\Models\Catalog\Food;
+use App\Models\Inventory\InventoryReservation;
+use App\Models\Inventory\OrderItemCostSnapshot;
+use App\Models\Kds\KitchenTicketItem;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class OrderItem extends Model
 {
@@ -24,6 +29,9 @@ class OrderItem extends Model
         'selections',
         'addons',
         'note',
+        'is_cancelled',
+        'cancelled_at',
+        'cancellation_reason',
     ];
 
     /**
@@ -37,6 +45,8 @@ class OrderItem extends Model
             'line_total' => 'float',
             'selections' => 'array',
             'addons' => 'array',
+            'is_cancelled' => 'boolean',
+            'cancelled_at' => 'datetime',
         ];
     }
 
@@ -48,5 +58,20 @@ class OrderItem extends Model
     public function food(): BelongsTo
     {
         return $this->belongsTo(Food::class);
+    }
+
+    public function kitchenTicketItem(): HasOne
+    {
+        return $this->hasOne(KitchenTicketItem::class);
+    }
+
+    public function inventoryReservations(): HasMany
+    {
+        return $this->hasMany(InventoryReservation::class, 'order_item_id');
+    }
+
+    public function costSnapshot(): HasOne
+    {
+        return $this->hasOne(OrderItemCostSnapshot::class, 'order_item_id');
     }
 }

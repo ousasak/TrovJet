@@ -10,6 +10,7 @@ use App\Http\Requests\POS\UpdateOrderStatusRequest;
 use App\Http\Resources\Order\OrderResource;
 use App\Models\Auth\User;
 use App\Models\Order\Order;
+use App\Models\Order\OrderItem;
 use App\Services\Order\OrderQueryService;
 use App\Services\Order\OrderService;
 use App\Support\ApiResponse;
@@ -40,7 +41,7 @@ class OrderController extends Controller
             return ApiResponse::error(message: 'Forbidden', status: 403);
         }
 
-        $order->load(['restaurant', 'user', 'items', 'statusHistories']);
+        $order->load(['restaurant', 'user', 'items', 'statusHistories', 'kitchenTicket.items.station', 'payments', 'refundRequests', 'diningSession.primaryTable', 'diningTable', 'originTable']);
 
         return ApiResponse::success(
             data: (new OrderResource($order))->resolve($request),
@@ -106,6 +107,31 @@ class OrderController extends Controller
         return ApiResponse::success(
             data: (new OrderResource($updated))->resolve($request),
             message: 'Payment status updated',
+        );
+    }
+
+    public function cancelItem(
+        Request $request,
+        Order $order,
+        OrderItem $item,
+        OrderService $orderService,
+    ): JsonResponse {
+        /** @var User $user */
+        $user = $request->user();
+
+        if ($user->role !== UserRole::Admin) {
+            return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:2', 'max:255'],
+        ]);
+
+        $updated = $orderService->cancelItem($user, $order, $item, $validated['reason']);
+
+        return ApiResponse::success(
+            data: (new OrderResource($updated))->resolve($request),
+            message: 'Order item cancelled',
         );
     }
 }

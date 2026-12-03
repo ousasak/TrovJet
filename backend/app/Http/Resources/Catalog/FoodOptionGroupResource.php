@@ -19,11 +19,13 @@ class FoodOptionGroupResource extends JsonResource
     {
         return [
             'id' => $this->key,
+            'dbId' => $this->id,
             'name' => $this->name,
             'required' => (bool) $this->required,
             'choices' => $this->choices->map(
                 static fn (FoodOptionChoice $choice): array => [
                     'id' => $choice->key,
+                    'dbId' => $choice->id,
                     'name' => $choice->name,
                     'priceDelta' => (float) $choice->price_delta,
                 ]

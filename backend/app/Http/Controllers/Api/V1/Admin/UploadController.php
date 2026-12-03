@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Enums\Auth\StaffPermission;
 use App\Enums\Auth\UserRole;
 use App\Http\Controllers\Controller;
+use App\Services\Auth\StaffPermissionService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,10 +14,25 @@ use Illuminate\Validation\Rule;
 
 class UploadController extends Controller
 {
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, StaffPermissionService $permissions): JsonResponse
     {
-        if ($request->user()?->role !== UserRole::Admin) {
+        $user = $request->user();
+        if ($user === null) {
             return ApiResponse::error(message: 'Forbidden', status: 403);
+        }
+
+        if ($user->role !== UserRole::Admin) {
+            $permissions->authorizeAction(
+                $user,
+                StaffPermission::InventoryCreate,
+                StaffPermission::InventoryUpdate,
+                StaffPermission::InventoryWasteCreate,
+                StaffPermission::ExpenseCreate,
+                StaffPermission::DeliveryManage,
+                StaffPermission::LoyaltyManage,
+                StaffPermission::PromotionsManage,
+                StaffPermission::DriversManage,
+            );
         }
 
         $validated = $request->validate([
@@ -27,7 +44,10 @@ class UploadController extends Controller
                 'mimetypes:image/jpeg,image/png,image/webp,image/gif',
                 'max:4096',
             ],
-            'folder' => ['nullable', 'string', Rule::in(['foods', 'categories', 'shop', 'branding'])],
+            'folder' => ['nullable', 'string', Rule::in([
+                'foods', 'categories', 'shop', 'branding', 'ingredients', 'waste', 'expenses',
+                'delivery_proofs', 'rewards', 'promotions', 'drivers',
+            ])],
         ]);
 
         $file = $request->file('image');
